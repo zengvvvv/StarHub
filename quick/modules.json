@@ -1,0 +1,6 @@
+{"service_address":"tcp://localhost:15500","modules":[
+  {"name":"TopicManagerModule","priority":"P0"},
+  {"name":"StatusMonitorModule","priority":"P2"},
+  {"name":"SubscriberModule","priority":"P2"},
+  {"name":"ThreadPublisherModule","priority":"P2"}
+]}
