@@ -7,7 +7,7 @@ function(build_cppzmq)
     set(CPPZMQ_SOURCE_DIR "${CMAKE_SOURCE_DIR}/third/cppzmq-4.11.0")
     
     # 设置cppzmq构建目录
-    set(CPPZMQ_BUILD_DIR "${CMAKE_BINARY_DIR}/third-build/cppzmq")
+    set(CPPZMQ_BUILD_DIR "${CMAKE_BINARY_DIR}/third/cppzmq-build")
     
     # 确保构建目录存在
     file(REMOVE_RECURSE ${CPPZMQ_BUILD_DIR})
@@ -17,7 +17,6 @@ function(build_cppzmq)
     message(STATUS "Configuring cppzmq...")
     execute_process(
         COMMAND ${CMAKE_COMMAND} 
-            -G "MinGW Makefiles"
             -DCMAKE_BUILD_TYPE=Release
             -DCPPZMQ_BUILD_TESTS=OFF
             -DZeroMQ_DIR=${CMAKE_BINARY_DIR}/third/zeromq/lib/cmake/ZeroMQ

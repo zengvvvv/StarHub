@@ -7,7 +7,7 @@ function(build_zeromq)
     set(ZEROMQ_SOURCE_DIR "${CMAKE_SOURCE_DIR}/third/zeromq-4.3.5")
     
     # 设置ZeroMQ构建目录
-    set(ZEROMQ_BUILD_DIR "${CMAKE_BINARY_DIR}/third-build/zeromq")
+    set(ZEROMQ_BUILD_DIR "${CMAKE_BINARY_DIR}/third/zeromq-build")
     
     # 确保构建目录存在
     file(REMOVE_RECURSE ${ZEROMQ_BUILD_DIR})
@@ -17,7 +17,6 @@ function(build_zeromq)
     message(STATUS "Configuring ZeroMQ...")
     execute_process(
         COMMAND ${CMAKE_COMMAND} 
-            -G "MinGW Makefiles"
             -DCMAKE_BUILD_TYPE=Release
             -DBUILD_TESTS=OFF
             -DENABLE_DRAFTS=OFF

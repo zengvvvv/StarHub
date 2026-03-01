@@ -9,6 +9,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ZeroMQConfig.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CppZmqConfig.cmake)
 
+# Build googletest
+option(INSTALL_GTEST "Enable installation of googletest. (Projects embedding googletest probably want to turn this off.)" OFF)
+add_subdirectory(googletest)
+
 # 编译所有第三方库
 build_zeromq()
 build_cppzmq()
@@ -21,9 +25,9 @@ if(WIN32)
         ${CMAKE_BINARY_DIR}/third/zeromq/bin/libzmq.dll
     )
     set(COPY_ZEROMQ_LIB_FILES
-        ${CMAKE_SOURCE_DIR}/lib/libzmq.a
-        ${CMAKE_SOURCE_DIR}/lib/libzmq.dll.a
-        ${CMAKE_SOURCE_DIR}/lib/libzmq.dll
+        ${CMAKE_BINARY_DIR}/lib/libzmq.a
+        ${CMAKE_BINARY_DIR}/lib/libzmq.dll.a
+        ${CMAKE_BINARY_DIR}/lib/libzmq.dll
     )
 else()
     set(ZEROMQ_LIB_FILES
@@ -31,14 +35,14 @@ else()
         ${CMAKE_BINARY_DIR}/third/zeromq/lib/libzmq.so
     )
     set(COPY_ZEROMQ_LIB_FILES
-        ${CMAKE_SOURCE_DIR}/lib/libzmq.a
-        ${CMAKE_SOURCE_DIR}/lib/libzmq.so
+        ${CMAKE_BINARY_DIR}/lib/libzmq.a
+        ${CMAKE_BINARY_DIR}/lib/libzmq.so
     )
 endif()
 
 # 创建后期执行的自定义命令来复制文件
-# 这将在整个构建过程结束后执行
-# 根据编码规范，第三方库的头文件和库文件都应该保存到相应的目录中
+# 将第三方库的头文件复制到 include 目录
+# 将第三方库的库文件复制到 build/lib 目录
 add_custom_command(
     OUTPUT ${CMAKE_SOURCE_DIR}/include/zeromq/zmq.h
            ${CMAKE_SOURCE_DIR}/include/zeromq/zmq_utils.h
@@ -46,7 +50,7 @@ add_custom_command(
            ${CMAKE_SOURCE_DIR}/include/zeromq/zmq_addon.hpp
            ${COPY_ZEROMQ_LIB_FILES}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/include/zeromq
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/lib
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/lib
     COMMAND ${CMAKE_COMMAND} -E copy
         ${CMAKE_BINARY_DIR}/third/zeromq/include/zmq.h
         ${CMAKE_SOURCE_DIR}/include/zeromq/zmq.h
@@ -59,12 +63,9 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E copy
         ${CMAKE_BINARY_DIR}/third/cppzmq/include/zmq_addon.hpp
         ${CMAKE_SOURCE_DIR}/include/zeromq/zmq_addon.hpp
-    COMMAND ${CMAKE_COMMAND} -E copy
-        ${CMAKE_BINARY_DIR}/third/zeromq/lib/libzmq.a
-        ${CMAKE_SOURCE_DIR}/lib/libzmq.a
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${ZEROMQ_LIB_FILES}
-        ${CMAKE_SOURCE_DIR}/lib/
+        ${CMAKE_BINARY_DIR}/lib/
     COMMENT "Copying ZeroMQ and cppzmq files to project directories"
     VERBATIM
 )
