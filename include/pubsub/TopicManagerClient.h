@@ -1,24 +1,36 @@
 #pragma once
 #include <string>
-#include <mutex>
-#include "pubsub/TopicInfo.h"
+#include <vector>
+#include "datatypes/DataTypes.h"
+#include "pubsub/PubSub.h"
 
 namespace Utils {
+
+struct TopicInfo {
+    std::string topic;
+    std::string owner;
+    Utils::PublishMode mode;
+    std::string address;
+};
 
 class TopicManagerClient {
 public:
     static TopicManagerClient& instance();
-    TopicManagerClient();
-    ~TopicManagerClient();
-    void setServiceAddress(const std::string& address);
-    std::string registerTopic(const std::string& topic, PublishMode mode, const std::string& owner);
+    
+    // 设置 TopicManager 服务地址
+    void setServiceAddress(const std::string& addr);
+
+    // 向 TopicManager 注册主题
+    Utils::TopicResponse registerTopic(const std::string& topic, const std::string& owner, const std::vector<std::string>& prefer);
+
+    // 查询主题信息
     TopicInfo getTopicInfo(const std::string& topic, const std::string& owner);
-    void unregisterTopic(const std::string& topic, const std::string& owner);
-    bool waitReady(int retries = 20, int timeoutMs = 100);
+
 private:
-    std::string m_serviceAddress = "tcp://localhost:15500";
-    std::mutex m_mutex;
-    bool sendRequest(const std::string& payload, std::string& resp, int timeoutMs = 150, int retries = 1);
+    TopicManagerClient() = default;
+    ~TopicManagerClient() = default;
+    TopicManagerClient(const TopicManagerClient&) = delete;
+    TopicManagerClient& operator=(const TopicManagerClient&) = delete;
 };
 
 }

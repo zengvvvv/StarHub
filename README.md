@@ -4,17 +4,20 @@
 
 ## 快速入门
 
-详细的工程目录结构和开发规范请参考：[quick/project_standards.md](quick/project_standards.md)
+详细的工程目录结构和开发规范请参考：[quick/概要设计说明书.md](quick/概要设计说明书.md) 和 [quick/详细设计说明书.md](quick/详细设计说明书.md)
 
 ## 构建与运行
 
-请优先使用 `quick` 目录下的脚本进行构建和运行。
+请使用 `quick/build.sh` 脚本进行构建：
+```bash
+./quick/build.sh
+```
 
 ## 目录概览
 
 - `app/`: 应用程序源码
 - `common/`: 公共组件源码
-- `plugin/`: 插件源码
+- `module/`: 模块源码
 - `third/`: 第三方库源码
 - `include/`: 头文件
 - `lib/`: 库文件

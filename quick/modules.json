@@ -1,6 +1,42 @@
-{"service_address":"tcp://localhost:15500","modules":[
-  {"name":"TopicManagerModule","priority":"P0"},
-  {"name":"StatusMonitorModule","priority":"P2"},
-  {"name":"SubscriberModule","priority":"P2"},
-  {"name":"ThreadPublisherModule","priority":"P2"}
-]}
+{
+  "service_address": "tcp://localhost:15500",
+  "topic_manager": {
+    "bind_address": "tcp://*:15500",
+    "start_port": 17000,
+    "end_port": 17999
+  },
+  "modules": [
+    {"name":"TopicManagerModule","priority":"P0"},
+    {"name":"StatusMonitorModule","priority":"P2"},
+    {"name":"SubscriberModule","priority":"P2"},
+    {"name":"ThreadPublisherModule","priority":"P2"},
+    {"name":"WatchdogModule","priority":"P0"}
+  ],
+  "processes": [
+    {
+      "name": "WatchdogNode",
+      "modules": [
+        {"name":"WatchdogModule","priority":"P0"}
+      ]
+    },
+    {
+      "name": "CoreService",
+      "modules": [
+        {"name":"TopicManagerModule","priority":"P0"}
+      ]
+    },
+    {
+      "name": "MonitorNode",
+      "modules": [
+        {"name":"StatusMonitorModule","priority":"P2"}
+      ]
+    },
+    {
+      "name": "BusinessNode",
+      "modules": [
+        {"name":"SubscriberModule","priority":"P2"},
+        {"name":"ThreadPublisherModule","priority":"P2"}
+      ]
+    }
+  ]
+}

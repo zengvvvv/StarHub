@@ -1,0 +1,16 @@
+{
+    "processes": [
+        {
+            "name": "ProcessA",
+            "executable": "App",
+            "args": ["--process_name=ProcessA"],
+            "hardware_id": ["ALL", "DEVICE_TYPE_A"]
+        },
+        {
+            "name": "TopicManagerService",
+            "executable": "App",
+            "args": ["--process_name=TopicManagerService"],
+            "hardware_id": ["ALL", "DEVICE_TYPE_A"]
+        }
+    ]
+}

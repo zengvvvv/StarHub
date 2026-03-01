@@ -1,64 +1,75 @@
-#include "baseutil/Logger.h"
-#include "pubsub/PubSub.h"
-#include "IData.h"
-#include "modulecore/ModuleManager.h"
-#include "pubsub/TopicManagerClient.h"
-#include <fstream>
-#include <sstream>
-#include <algorithm>
-#include "baseutil/JsonConfig.h"
-#include "sonic/sonic.h"
 #include <iostream>
+#include <vector>
+#include <string>
 #include <thread>
 #include <chrono>
-#include <atomic>
+#include "baseutil/Config.h"
+#include "modulecore/ModuleManager.h"
 
-using namespace Utils;
-
-class TextData : public IData {
-public:
-    explicit TextData(std::string v) : m_v(std::move(v)) {}
-    std::string toString() const override { return m_v; }
-private:
-    std::string m_v;
-};
-
-int main() {
-    Logger::init("", LogLevel::DEBUG);
-    auto& mm = Module::ModuleManager::instance();
-    TopicManagerClient& tmc = TopicManagerClient::instance();
-    Utils::JsonConfig::instance().load("quick/modules.json");
-    tmc.setServiceAddress(Utils::JsonConfig::instance().serviceAddress());
-    Utils::JsonConfig::instance().startWatch(500);
-    std::vector<std::pair<std::string,int> > plan;
-    for (auto& me : Utils::JsonConfig::instance().modules()) plan.push_back(std::make_pair(me.name, me.priority));
-    if (plan.empty()) {
-        mm.scanModules("build/bin/modules");
-        auto avail = mm.getAvailableModules();
-        for (size_t i=0;i<avail.size();++i) plan.push_back(std::make_pair(avail[i], 2));
-    }
-    std::sort(plan.begin(), plan.end(), [](const std::pair<std::string,int>& a, const std::pair<std::string,int>& b){
-        return a.second < b.second;
-    });
-    bool okLoad = true;
-    int currentPriority = -1;
-    for (size_t i=0;i<plan.size();++i) {
-        if (plan[i].second != currentPriority) {
-            currentPriority = plan[i].second;
+// Helper to parse args
+std::string getProcessName(int argc, char* argv[]) {
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg.find("--process_name=") == 0) {
+            return arg.substr(15);
         }
-        Module::ModuleConfig c; c.name = plan[i].first;
-        auto rc = mm.loadModule(plan[i].first, c);
-        std::cout << "Load " << plan[i].first << ":" << (int)rc << std::endl;
-        if ((int)rc == 0) {
-            auto rs = mm.startModule(plan[i].first);
-            std::cout << "Start " << plan[i].first << ":" << (int)rs << std::endl;
-            okLoad = okLoad && ((int)rs == 0);
+    }
+    return "";
+}
+
+int main(int argc, char* argv[]) {
+    // 1. Initialize Config
+    std::string configPath = "../conf/modules.json"; 
+    
+    // 2. Determine Mode
+    std::vector<std::pair<std::string, int>> plan;
+    std::string processName = getProcessName(argc, argv);
+    
+    if (argc == 1 || processName.empty()) {
+        // Daemon Mode
+        std::cout << "[Main] Starting Daemon (Watchdog)..." << std::endl;
+        plan.push_back({"WatchdogModule", 1});
+    } else {
+        // Process Mode
+        std::cout << "[Main] Starting Process: " << processName << std::endl;
+        if (Utils::Config::instance().init(configPath)) {
+            auto modules = Utils::Config::instance().getModules(processName);
+            for (const auto& m : modules) {
+                plan.push_back({m.name, m.priority});
+            }
         } else {
-            okLoad = false;
+            std::cerr << "[Main] Warning: Could not load config at " << configPath << std::endl;
         }
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(3000));
-    for (size_t i=0;i<plan.size();++i) mm.stopModule(plan[i].first);
-    for (size_t i=0;i<plan.size();++i) mm.unloadModule(plan[i].first);
+
+    // 3. Load Modules
+    Module::ModuleManager& mm = Module::ModuleManager::instance();
+    for (const auto& p : plan) {
+        if (!mm.loadModule(p.first)) {
+            std::cerr << "[Main] Failed to load module: " << p.first << std::endl;
+        } else {
+            std::cout << "[Main] Loaded module: " << p.first << std::endl;
+        }
+    }
+
+    // 4. Start Modules
+    mm.startAll();
+
+    // 5. Main Loop (Single Threaded Event Loop)
+    // Optimization: Use main thread for periodic tasks instead of dedicated threads.
+    while (true) {
+        // Sleep for a short interval (e.g. 100ms or 1s) to avoid busy loop
+        // For watchdog 1s is sufficient.
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        
+        // Periodic check for config updates
+        Utils::Config::instance().checkReload();
+        
+        // Execute periodic tasks for modules (e.g. Watchdog checks)
+        mm.executeAll();
+    }
+
+    // 6. Stop
+    mm.stopAll();
     return 0;
 }

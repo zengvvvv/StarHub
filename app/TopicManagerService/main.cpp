@@ -14,25 +14,7 @@ struct TopicRecord {
     Utils::TopicInfo info;
 };
 
-class PortBitmap {
-public:
-    PortBitmap(uint16_t start, uint16_t end) : m_start(start), m_end(end) {
-        m_bits.resize(end - start + 1, false);
-    }
-    uint16_t allocate() {
-        for (size_t i = 0; i < m_bits.size(); ++i) {
-            if (!m_bits[i]) { m_bits[i] = true; return m_start + static_cast<uint16_t>(i); }
-        }
-        return 0;
-    }
-    void release(uint16_t port) {
-        if (port < m_start || port > m_end) return;
-        m_bits[port - m_start] = false;
-    }
-private:
-    uint16_t m_start, m_end;
-    std::vector<bool> m_bits;
-};
+#include "PortBitmap.h"
 
 int main() {
     Utils::Logger::init("", Utils::LogLevel::INFO);

@@ -1,0 +1,20 @@
+{
+    "modules": [
+        { "name": "StatusMonitorModule", "priority": "P2" },
+        { "name": "TopicManagerModule", "priority": "P1" }
+    ],
+    "processes": [
+        {
+            "name": "ProcessA",
+            "modules": [
+                { "name": "StatusMonitorModule", "priority": "P2" }
+            ]
+        },
+        {
+            "name": "TopicManagerService",
+            "modules": [
+                { "name": "TopicManagerModule", "priority": "P1" }
+            ]
+        }
+    ]
+}

@@ -1,18 +1,13 @@
 #include "pubsub/PubSub.h"
 #include "pubsub/TopicManagerClient.h"
+#include "datatypes/DataTypes.h"
 #include "baseutil/Logger.h"
-#include <algorithm>
-#include <atomic>
-#include <condition_variable>
-#include <deque>
-#include <functional>
-#include <memory>
-#include <string>
-#include <chrono>
+#include <map>
 #include <mutex>
 #include <thread>
-#include <unordered_map>
-#include <vector>
+#include <atomic>
+#include <iostream>
+#include <algorithm>
 
 #ifdef PUBSUB_WITH_ZMQ
 #include "zmq.hpp"
@@ -20,281 +15,199 @@
 
 namespace Utils {
 
-class SimpleData : public IData {
+class PubSub::Impl {
 public:
-    explicit SimpleData(::std::string v) : m_v(::std::move(v)) {}
-    ::std::string toString() const override { return m_v; }
-private:
-    ::std::string m_v;
-};
+    Impl() {
+#ifdef PUBSUB_WITH_ZMQ
+        m_zctx = std::make_shared<zmq::context_t>(1);
+        m_zthread = std::thread(&Impl::zmqLoopSafe, this);
+#endif
+    }
 
-struct Observer {
-    int64_t id;
-    ::std::function<void(const ::std::string&, ::std::shared_ptr<IData>)> cb;
-};
+    ~Impl() {
+        m_run = false;
+        if (m_zthread.joinable()) m_zthread.join();
+    }
 
-static ::std::unordered_map<::std::string, ::std::vector<Observer>> g_subscribers;
-static ::std::mutex g_subMutex;
+    void publishInit(const std::string& topic, PublishMode mode, const std::string& owner) {
+        std::vector<std::string> pref;
+        if (mode == PublishMode::ZmqInproc) pref.push_back("inproc");
+        else if (mode == PublishMode::ZmqTcp) pref.push_back("tcp");
+        
+        auto resp = TopicManagerClient::instance().registerTopic(topic, owner, pref);
+        
+        // 如果是 ZMQ 模式，根据返回的地址创建 socket
+#ifdef PUBSUB_WITH_ZMQ
+        if (resp.success && (mode == PublishMode::ZmqInproc || mode == PublishMode::ZmqTcp)) {
+            std::lock_guard<std::mutex> lock(m_zmqMutex);
+            if (m_pubSockets.find(topic) == m_pubSockets.end()) {
+                try {
+                    auto sock = std::make_shared<zmq::socket_t>(*m_zctx, zmq::socket_type::pub);
+                    sock->bind(resp.endpoint);
+                    m_pubSockets[topic] = sock;
+                } catch (const zmq::error_t& e) {
+                    std::cerr << "ZMQ Bind Error: " << e.what() << std::endl;
+                }
+            }
+        }
+#endif
+    }
 
-static ::std::unordered_map<::std::string, PublishMode> g_topics;
-static ::std::mutex g_topicMutex;
+    void publish(const std::string& topic, std::shared_ptr<Utils::IData> data) {
+        if (!data) return;
+        std::string payload = data->encode();
 
-static ::std::unordered_map<::std::string, ::std::deque<::std::shared_ptr<IData>>> g_queues;
-static ::std::mutex g_queueMutex;
-static ::std::condition_variable g_queueCv;
-static ::std::atomic<bool> g_workerRun{false};
-static ::std::thread g_worker;
+        // 1. 本地回调
+        {
+            std::lock_guard<std::mutex> lock(m_subMutex);
+            if (m_subscribers.find(topic) != m_subscribers.end()) {
+                for (auto& obs : m_subscribers[topic]) {
+                    if (obs.callback) {
+                        obs.callback(topic, data);
+                    }
+                }
+            }
+        }
+
+        // 2. ZMQ 发布
+#ifdef PUBSUB_WITH_ZMQ
+        std::lock_guard<std::mutex> lock(m_zmqMutex);
+        auto it = m_pubSockets.find(topic);
+        if (it != m_pubSockets.end()) {
+            zmq::message_t msg(payload.data(), payload.size());
+            it->second->send(msg, zmq::send_flags::none);
+        }
+#endif
+    }
+
+    long subscribe(const std::string& topic, const std::string& owner, std::function<void(const std::string&, std::shared_ptr<Utils::IData>)> callback) {
+        long id = m_nextId++;
+        {
+            std::lock_guard<std::mutex> lock(m_subMutex);
+            m_subscribers[topic].push_back({id, topic, owner, callback});
+        }
+
+        // 尝试连接 ZMQ
+        auto info = TopicManagerClient::instance().getTopicInfo(topic, owner);
+        if (!info.address.empty()) {
+#ifdef PUBSUB_WITH_ZMQ
+            std::lock_guard<std::mutex> zlock(m_zmqMutex);
+            if (m_subSockets.find(topic) == m_subSockets.end()) {
+                try {
+                    auto sock = std::make_shared<zmq::socket_t>(*m_zctx, zmq::socket_type::sub);
+                    sock->connect(info.address);
+                    sock->set(zmq::sockopt::subscribe, "");
+                    m_subSockets[topic] = sock;
+                } catch (const zmq::error_t& e) {
+                     std::cerr << "ZMQ Connect Error: " << e.what() << std::endl;
+                }
+            }
+#endif
+        }
+        return id;
+    }
+
+    void unsubscribe(long id, const std::string& topic) {
+        std::lock_guard<std::mutex> lock(m_subMutex);
+        auto it = m_subscribers.find(topic);
+        if (it != m_subscribers.end()) {
+            auto& vec = it->second;
+            vec.erase(std::remove_if(vec.begin(), vec.end(),
+                [id](const Observer& obs){ return obs.id == id; }), vec.end());
+            if (vec.empty()) {
+                m_subscribers.erase(it);
+            }
+        }
+    }
+
+    void zmqLoopSafe() {
+#ifdef PUBSUB_WITH_ZMQ
+        while (m_run) {
+            std::vector<zmq::pollitem_t> items;
+            std::vector<std::string> topics;
+            std::vector<std::shared_ptr<zmq::socket_t>> sockets;
+
+            {
+                std::lock_guard<std::mutex> lock(m_zmqMutex);
+                for (auto& pair : m_subSockets) {
+                    items.push_back({ pair.second->handle(), 0, ZMQ_POLLIN, 0 });
+                    topics.push_back(pair.first);
+                    sockets.push_back(pair.second);
+                }
+            }
+
+            if (items.empty()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                continue;
+            }
+
+            // Poll 不持有锁
+            int rc = zmq::poll(items.data(), items.size(), std::chrono::milliseconds(100));
+            if (rc > 0) {
+                for (size_t i = 0; i < items.size(); ++i) {
+                    if (items[i].revents & ZMQ_POLLIN) {
+                        zmq::message_t msg;
+                        auto res = sockets[i]->recv(msg, zmq::recv_flags::none);
+                        if (res) {
+                            std::string dataStr(static_cast<char*>(msg.data()), msg.size());
+                            auto dataObj = std::make_shared<Utils::StringData>(dataStr);
+                            std::string topic = topics[i];
+                            
+                            // 分发
+                            std::lock_guard<std::mutex> lock(m_subMutex);
+                            if (m_subscribers.find(topic) != m_subscribers.end()) {
+                                for (auto& obs : m_subscribers[topic]) {
+                                    if (obs.callback) {
+                                        obs.callback(topic, dataObj);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+#endif
+    }
+
+    std::atomic<bool> m_run{true};
+    std::atomic<long> m_nextId{1};
+    std::mutex m_subMutex;
+    std::map<std::string, std::vector<Observer>> m_subscribers;
 
 #ifdef PUBSUB_WITH_ZMQ
-static ::std::unique_ptr<zmq::context_t> g_zctx;
-static ::std::unordered_map<::std::string, ::std::unique_ptr<zmq::socket_t>> g_pullSockets;
-static ::std::unordered_map<::std::string, ::std::unique_ptr<zmq::socket_t>> g_pubSockets;
-static ::std::unordered_map<::std::string, ::std::unique_ptr<zmq::socket_t>> g_subSockets;
-static ::std::mutex g_zmqMutex;
+    std::shared_ptr<zmq::context_t> m_zctx;
+    std::mutex m_zmqMutex;
+    std::map<std::string, std::shared_ptr<zmq::socket_t>> m_pubSockets;
+    std::map<std::string, std::shared_ptr<zmq::socket_t>> m_subSockets;
+    std::thread m_zthread;
 #endif
-
-static int64_t g_nextObserverId = 1;
+};
 
 PubSub& PubSub::instance() {
     static PubSub inst;
     return inst;
 }
 
-static void deliver(const ::std::string& topic, const ::std::shared_ptr<IData>& data) {
-    ::std::vector<Observer> subs;
-    {
-        ::std::lock_guard<::std::mutex> lock(g_subMutex);
-        auto it = g_subscribers.find(topic);
-        if (it != g_subscribers.end()) subs = it->second;
-    }
-    for (auto& ob : subs) ob.cb(topic, data);
+PubSub::PubSub() : m_impl(new Impl()) {
 }
 
-PubSub::PubSub() {
-    g_workerRun = true;
-    g_worker = ::std::thread([](){
-        while (g_workerRun.load()) {
-            ::std::shared_ptr<IData> data;
-            ::std::string topic;
-            {
-                ::std::unique_lock<::std::mutex> lock(g_queueMutex);
-                bool has = false;
-                for (auto& kv : g_queues) {
-                    if (!kv.second.empty()) { has = true; break; }
-                }
-                if (!has) g_queueCv.wait_for(lock, ::std::chrono::milliseconds(10));
-                for (auto& kv : g_queues) {
-                    if (!kv.second.empty()) {
-                        topic = kv.first;
-                        data = kv.second.front();
-                        kv.second.pop_front();
-                        break;
-                    }
-                }
-            }
-            if (data) deliver(topic, data);
-#ifdef PUBSUB_WITH_ZMQ
-            {
-                // 处理 ZmqInproc 的 PULL 队列
-                {
-                    ::std::lock_guard<::std::mutex> zlock(g_zmqMutex);
-                    for (auto& kv : g_pullSockets) {
-                        zmq::message_t msg;
-                        auto res = kv.second->recv(msg, zmq::recv_flags::dontwait);
-                        if (res) {
-                            Logger::log(LogLevel::DEBUG, "[ZMQ-INPROC-RECV] topic=" + kv.first + " bytes=" + ::std::to_string(msg.size()));
-                            ::std::string payload(static_cast<const char*>(msg.data()), msg.size());
-                            deliver(kv.first, ::std::make_shared<SimpleData>(payload));
-                        }
-                    }
-                }
-                ::std::vector<::std::pair<::std::string, zmq::socket_t*>> sockets;
-                {
-                    ::std::lock_guard<::std::mutex> zlock(g_zmqMutex);
-                    for (auto& kv : g_subSockets) sockets.emplace_back(kv.first, kv.second.get());
-                }
-                if (!sockets.empty()) {
-                    ::std::vector<zmq::pollitem_t> items;
-                    items.reserve(sockets.size());
-                    for (auto& it : sockets) {
-                        zmq::pollitem_t pi{*it.second, 0, ZMQ_POLLIN, 0};
-                        items.push_back(pi);
-                    }
-                    zmq::poll(items.data(), items.size(), 1);
-                    for (size_t i = 0; i < items.size(); ++i) {
-                        if (items[i].revents & ZMQ_POLLIN) {
-                            zmq::message_t msg;
-                            sockets[i].second->recv(msg, zmq::recv_flags::dontwait);
-                            Logger::log(LogLevel::DEBUG, "[ZMQ-TCP-RECV] topic=" + sockets[i].first + " bytes=" + ::std::to_string(msg.size()));
-                            ::std::string payload(static_cast<const char*>(msg.data()), msg.size());
-                            auto sp = payload.find(' ');
-                            ::std::string t = sp == ::std::string::npos ? ::std::string() : payload.substr(0, sp);
-                            ::std::string body = sp == ::std::string::npos ? payload : payload.substr(sp + 1);
-                            deliver(t.empty() ? sockets[i].first : t, ::std::make_shared<SimpleData>(body));
-                        }
-                    }
-                }
-            }
-#endif
-        }
-    });
-#ifdef PUBSUB_WITH_ZMQ
-    g_zctx.reset(new zmq::context_t(1));
-    Logger::log(LogLevel::INFO, "[ZMQ] context created");
-#endif
+PubSub::~PubSub() = default;
+
+void PubSub::publishInit(const std::string& topic, PublishMode mode, const std::string& owner) {
+    m_impl->publishInit(topic, mode, owner);
 }
 
-PubSub::~PubSub() {
-    g_workerRun = false;
-    g_queueCv.notify_all();
-    if (g_worker.joinable()) g_worker.join();
-#ifdef PUBSUB_WITH_ZMQ
-    ::std::lock_guard<::std::mutex> zlock(g_zmqMutex);
-    for (auto& kv : g_pullSockets) {
-        kv.second->close();
-    }
-    g_pullSockets.clear();
-    for (auto& kv : g_subSockets) {
-        kv.second->close();
-    }
-    g_subSockets.clear();
-    g_zctx.reset();
-#endif
+void PubSub::publish(const std::string& topic, std::shared_ptr<Utils::IData> data) {
+    m_impl->publish(topic, data);
 }
 
-ErrorCode PubSub::publishInit(const ::std::string& topic, PublishMode mode, const ::std::string& owner) {
-#ifdef PUBSUB_WITH_ZMQ
-    if (mode == PublishMode::ZmqInproc) {
-        ::std::lock_guard<::std::mutex> zlock(g_zmqMutex);
-        if (g_pullSockets.find(topic) == g_pullSockets.end() && g_zctx) {
-            if (!TopicManagerClient::instance().waitReady(1, 50)) {
-                ::std::string endpoint = "inproc://" + topic;
-                auto sock = ::std::unique_ptr<zmq::socket_t>(new zmq::socket_t(*g_zctx, zmq::socket_type::pull));
-                sock->bind(endpoint.c_str());
-                g_pullSockets[topic] = std::move(sock);
-                Logger::log(LogLevel::WARN, "[ZMQ-INPROC] service not ready, fallback endpoint=" + endpoint);
-            } else {
-                auto endpoint = TopicManagerClient::instance().registerTopic(topic, PublishMode::ZmqInproc, owner);
-                if (endpoint.empty()) endpoint = "inproc://" + topic;
-                auto sock = ::std::unique_ptr<zmq::socket_t>(new zmq::socket_t(*g_zctx, zmq::socket_type::pull));
-                sock->bind(endpoint.c_str());
-                g_pullSockets[topic] = std::move(sock);
-                Logger::log(LogLevel::INFO, "[ZMQ-INPROC] bind pull endpoint=" + endpoint);
-            }
-        }
-    } else if (mode == PublishMode::ZmqTcp) {
-        ::std::lock_guard<::std::mutex> zlock(g_zmqMutex);
-        if (g_pubSockets.find(topic) == g_pubSockets.end() && g_zctx) {
-            if (!TopicManagerClient::instance().waitReady(1, 50)) {
-                Logger::log(LogLevel::WARN, "[ZMQ-TCP] service not ready, skip pub bind for topic=" + topic);
-            } else {
-                auto addr = TopicManagerClient::instance().registerTopic(topic, PublishMode::ZmqTcp, owner);
-                if (!addr.empty()) {
-                    ::std::string bindAddr = addr;
-                    auto pos = bindAddr.find("://localhost:");
-                    if (pos != ::std::string::npos) bindAddr.replace(pos + 3, 9, "*:");
-                    auto pub = ::std::unique_ptr<zmq::socket_t>(new zmq::socket_t(*g_zctx, zmq::socket_type::pub));
-                    pub->bind(bindAddr.c_str());
-                    g_pubSockets[topic] = std::move(pub);
-                    Logger::log(LogLevel::INFO, "[ZMQ-TCP] pub bind address=" + bindAddr + " (topic=" + topic + ")");
-                }
-            }
-        }
-    }
-#endif
-    {
-        ::std::lock_guard<::std::mutex> lock(g_topicMutex);
-        g_topics[topic] = mode;
-    }
-    Logger::log(LogLevel::DEBUG, "[PUBSUB] publishInit topic=" + topic + " mode=" + ::std::to_string((int)mode));
-    return ErrorCode::Ok;
+long PubSub::subscribe(const std::string& topic, const std::string& owner, std::function<void(const std::string&, std::shared_ptr<Utils::IData>)> callback) {
+    return m_impl->subscribe(topic, owner, callback);
 }
 
-ErrorCode PubSub::publish(const ::std::string& topic, ::std::shared_ptr<IData> data) {
-    PublishMode mode;
-    {
-        ::std::lock_guard<::std::mutex> lock(g_topicMutex);
-        auto it = g_topics.find(topic);
-        if (it == g_topics.end()) return ErrorCode::PUBSUB_PUBLISH_FAILED;
-        mode = it->second;
-    }
-    if (mode == PublishMode::AsyncQueue) {
-        {
-            ::std::lock_guard<::std::mutex> qlock(g_queueMutex);
-            g_queues[topic].push_back(data);
-        }
-        g_queueCv.notify_one();
-        return ErrorCode::Ok;
-    }
-#ifdef PUBSUB_WITH_ZMQ
-    if (mode == PublishMode::ZmqInproc) {
-        ::std::lock_guard<::std::mutex> zlock(g_zmqMutex);
-        if (!g_zctx) return ErrorCode::PUBSUB_PUBLISH_FAILED;
-        zmq::socket_t push(*g_zctx, zmq::socket_type::push);
-        ::std::string endpoint = "inproc://" + topic;
-        push.connect(endpoint.c_str());
-        ::std::string payload = data ? data->toString() : ::std::string();
-        zmq::message_t msg(payload.data(), payload.size());
-        Logger::log(LogLevel::DEBUG, "[ZMQ-INPROC-SEND] topic=" + topic + " bytes=" + ::std::to_string(payload.size()));
-        auto ok = push.send(msg, zmq::send_flags::dontwait);
-        push.close();
-        return ok ? ErrorCode::Ok : ErrorCode::PUBSUB_PUBLISH_FAILED;
-    } else if (mode == PublishMode::ZmqTcp) {
-        ::std::lock_guard<::std::mutex> zlock(g_zmqMutex);
-        auto it = g_pubSockets.find(topic);
-        if (it == g_pubSockets.end()) return ErrorCode::PUBSUB_PUBLISH_FAILED;
-        ::std::string payload = topic + " " + (data ? data->toString() : ::std::string());
-        zmq::message_t msg(payload.data(), payload.size());
-        Logger::log(LogLevel::DEBUG, "[ZMQ-TCP-SEND] topic=" + topic + " bytes=" + ::std::to_string(payload.size()));
-        auto ok = it->second->send(msg, zmq::send_flags::none);
-        return ok ? ErrorCode::Ok : ErrorCode::PUBSUB_PUBLISH_FAILED;
-    }
-#endif
-    deliver(topic, data);
-    return ErrorCode::Ok;
-}
-
-int64_t PubSub::subscribe(const ::std::string& topic, const ::std::string& owner,
-                          ::std::function<void(const ::std::string&, ::std::shared_ptr<IData>)> callback) {
-    Observer ob{g_nextObserverId++, callback};
-    {
-        ::std::lock_guard<::std::mutex> lock(g_subMutex);
-        g_subscribers[topic].push_back(ob);
-    }
-#ifdef PUBSUB_WITH_ZMQ
-    // 如果该主题为 ZmqTcp，建立 SUB 连接并注册 poller
-    PublishMode mode;
-    {
-        ::std::lock_guard<::std::mutex> tlock(g_topicMutex);
-        auto it = g_topics.find(topic);
-        mode = (it == g_topics.end()) ? PublishMode::Sync : it->second;
-    }
-    if (mode == PublishMode::ZmqTcp) {
-        ::std::lock_guard<::std::mutex> zlock(g_zmqMutex);
-        if (g_subSockets.find(topic) == g_subSockets.end() && g_zctx) {
-            auto info = TopicManagerClient::instance().getTopicInfo(topic, owner);
-            if (!info.address.empty()) {
-                auto sub = ::std::unique_ptr<zmq::socket_t>(new zmq::socket_t(*g_zctx, zmq::socket_type::sub));
-                sub->connect(info.address.c_str());
-                sub->set(zmq::sockopt::subscribe, topic.c_str());
-                g_subSockets[topic] = std::move(sub);
-                Logger::log(LogLevel::INFO, "[ZMQ-TCP] sub connect=" + info.address + " subscribe=" + topic);
-            }
-        }
-    }
-#endif
-    return ob.id;
-}
-
-ErrorCode PubSub::unsubscribe(int64_t observerId, const ::std::string& topic) {
-    {
-        ::std::lock_guard<::std::mutex> lock(g_subMutex);
-        auto it = g_subscribers.find(topic);
-        if (it == g_subscribers.end()) return ErrorCode::Ok;
-        auto& vec = it->second;
-        vec.erase(::std::remove_if(vec.begin(), vec.end(), [&](const Observer& o){ return o.id == observerId; }), vec.end());
-    }
-    return ErrorCode::Ok;
+void PubSub::unsubscribe(long id, const std::string& topic) {
+    m_impl->unsubscribe(id, topic);
 }
 
 }

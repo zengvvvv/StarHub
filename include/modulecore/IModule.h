@@ -24,4 +24,10 @@ using IModulePtr = std::shared_ptr<IModule>;
 typedef IModule* (*CreateModuleFn)();
 inline const char* CreateModuleSymbol() { return "CreateModule"; }
 
+#if defined(_WIN32) || defined(_WIN64)
+    #define MODULE_EXPORT extern "C" __declspec(dllexport)
+#else
+    #define MODULE_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
+
 }
