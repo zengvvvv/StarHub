@@ -18,7 +18,6 @@ TopicManagerClient& TopicManagerClient::instance() {
 void TopicManagerClient::setServiceAddress(const std::string& addr) {
     std::lock_guard<std::mutex> lock(g_tmMutex);
     g_tmAddress = addr;
-    // 重置连接以使用新地址
     g_tmSocket.reset();
     g_tmCtx.reset();
 }
@@ -64,7 +63,7 @@ TopicInfo TopicManagerClient::getTopicInfo(const std::string& topic, const std::
     zmq::message_t respMsg;
     auto res = g_tmSocket->recv(respMsg, zmq::recv_flags::none);
     if (!res) {
-        return {topic, owner, Utils::PublishMode::Sync, ""};
+        return {topic, owner, Utils::PublishMode::Sync, "", 0};
     }
 
     std::string respStr(static_cast<const char*>(respMsg.data()), respMsg.size());
@@ -74,9 +73,9 @@ TopicInfo TopicManagerClient::getTopicInfo(const std::string& topic, const std::
     TopicInfo info;
     info.topic = topic;
     info.owner = owner;
+    info.port = 0;
     if (resp.success) {
         info.address = resp.endpoint;
-        // 简单判断: 如果地址包含 inproc 则为 ZmqInproc，否则 ZmqTcp
         if (info.address.find("inproc") != std::string::npos) {
             info.mode = Utils::PublishMode::ZmqInproc;
         } else {

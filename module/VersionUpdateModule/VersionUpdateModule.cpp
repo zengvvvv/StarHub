@@ -1,145 +1,120 @@
 #include "VersionUpdateModule.h"
-#include "baseutil/Logger.h"
-#include "sonic/sonic.h"
-#include <cstdlib>
-#include <array>
-#include <cstdio>
 #include <iostream>
+#include <chrono>
 
 namespace Module {
 
-bool VersionUpdateModule::load(const ModuleConfig& config) {
-    m_name = config.name;
-    
-    try {
-        m_ctx = std::make_unique<zmq::context_t>(1);
-        m_sock = std::make_unique<zmq::socket_t>(*m_ctx, zmq::socket_type::rep);
-        m_sock->bind(m_bindAddress);
-        Utils::Logger::log(Utils::LogLevel::INFO, "VersionUpdateModule bound to " + m_bindAddress);
-    } catch (const std::exception& e) {
-        Utils::Logger::log(Utils::LogLevel::ERROR, "VersionUpdateModule init failed: " + std::string(e.what()));
-        return false;
-    }
+VersionUpdateModule::VersionUpdateModule() {
+}
+
+VersionUpdateModule::~VersionUpdateModule() {
+    stop();
+}
+
+bool VersionUpdateModule::load(const Module::ModuleConfig& config) {
+    std::cout << "[VersionUpdateModule] Loading..." << std::endl;
+    // In a real scenario, we might load config from the passed object
+    // For now, we keep defaults or parse if needed
     return true;
 }
 
 void VersionUpdateModule::init() {
+    std::cout << "[VersionUpdateModule] Initializing..." << std::endl;
+    try {
+        m_ctx = std::make_unique<zmq::context_t>(1);
+        m_sock = std::make_unique<zmq::socket_t>(*m_ctx, zmq::socket_type::rep);
+        m_sock->set(zmq::sockopt::linger, 0);
+        m_sock->bind(m_bindAddress);
+        std::cout << "[VersionUpdateModule] Bound to " << m_bindAddress << std::endl;
+    } catch (const std::exception& e) {
+        std::cerr << "[VersionUpdateModule] Init failed: " << e.what() << std::endl;
+    }
 }
 
 bool VersionUpdateModule::start() {
+    std::cout << "[VersionUpdateModule] Starting..." << std::endl;
+    m_running = true;
+    m_thread = std::make_unique<std::thread>([this]() {
+        while (m_running) {
+            this->handleRequest();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    });
     return true;
 }
 
 void VersionUpdateModule::stop() {
-    if (m_sock) m_sock->close();
-    if (m_ctx) m_ctx->close();
+    std::cout << "[VersionUpdateModule] Stopping..." << std::endl;
+    m_running = false;
+    if (m_thread && m_thread->joinable()) {
+        m_thread->join();
+    }
 }
 
 void VersionUpdateModule::unload() {
-    stop();
+    std::cout << "[VersionUpdateModule] Unloading..." << std::endl;
+    m_sock.reset();
+    m_ctx.reset();
 }
 
 bool VersionUpdateModule::execute() {
-    zmq::message_t msg;
-    try {
-        m_sock->set(zmq::sockopt::rcvtimeo, 10);
-        auto res = m_sock->recv(msg, zmq::recv_flags::none);
-        if (res) {
-            std::string reqStr(static_cast<const char*>(msg.data()), msg.size());
-            std::string respStr = handleRequest(reqStr);
-            zmq::message_t resp(respStr.data(), respStr.size());
-            m_sock->send(resp, zmq::send_flags::none);
-        }
-    } catch (...) {
-    }
+    // Main loop logic if needed, but we use a separate thread for ZMQ handling
     return true;
 }
 
-std::string VersionUpdateModule::handleRequest(const std::string& reqStr) {
-    sonic_json::Document reqDoc;
-    reqDoc.Parse(reqStr);
-    
-    sonic_json::Document respDoc;
-    auto& alloc = respDoc.GetAllocator();
-    respDoc.SetObject();
-    
-    if (reqDoc.HasParseError()) {
-        respDoc.AddMember("error", "Invalid JSON", alloc);
-        sonic_json::WriteBuffer buffer;
-        sonic_json::Writer<sonic_json::WriteBuffer> writer(buffer);
-        respDoc.Serialize(writer);
-        return buffer.ToString();
+void VersionUpdateModule::handleRequest() {
+    if (!m_sock) return;
+
+    zmq::message_t request;
+    try {
+        // Non-blocking receive to allow loop to check m_running
+        if (m_sock->recv(request, zmq::recv_flags::dontwait)) {
+            std::string reqStr(static_cast<char*>(request.data()), request.size());
+            std::string respStr = processRequest(reqStr);
+            
+            zmq::message_t response(respStr.data(), respStr.size());
+            m_sock->send(response, zmq::send_flags::none);
+        }
+    } catch (const zmq::error_t& e) {
+        if (e.num() != EAGAIN) {
+            std::cerr << "[VersionUpdateModule] ZMQ Error: " << e.what() << std::endl;
+        }
     }
-    
-    std::string type;
-    if (reqDoc.HasMember("type") && reqDoc["type"].IsString()) {
-        type = reqDoc["type"].GetString();
-    }
-    
-    if (type == "SSH_EXEC") {
-        if (reqDoc.HasMember("ip") && reqDoc["ip"].IsString() && 
-            reqDoc.HasMember("cmd") && reqDoc["cmd"].IsString()) {
-            std::string ip = reqDoc["ip"].GetString();
-            std::string cmd = reqDoc["cmd"].GetString();
-            std::string output;
-            int ret = sshExec(ip, cmd, output);
-            respDoc.AddMember("ret", ret, alloc);
-            respDoc.AddMember("output", output, alloc);
-        } else {
-             respDoc.AddMember("error", "Missing or invalid ip/cmd", alloc);
-        }
-    } else if (type == "SCP_SEND") {
-        if (reqDoc.HasMember("ip") && reqDoc["ip"].IsString() && 
-            reqDoc.HasMember("local") && reqDoc["local"].IsString() && 
-            reqDoc.HasMember("remote") && reqDoc["remote"].IsString()) {
-            std::string ip = reqDoc["ip"].GetString();
-            std::string local = reqDoc["local"].GetString();
-            std::string remote = reqDoc["remote"].GetString();
-            int ret = scpSend(ip, local, remote);
-            respDoc.AddMember("ret", ret, alloc);
-        } else {
-            respDoc.AddMember("error", "Missing or invalid ip/local/remote", alloc);
-        }
-    } else if (type == "UPDATE") {
-        if (reqDoc.HasMember("version_url") && reqDoc["version_url"].IsString()) {
-             // Mock update logic
-             respDoc.AddMember("status", "started", alloc);
-             // In real world, we would trigger a thread to download and update
-        } else {
-             respDoc.AddMember("error", "Missing version_url", alloc);
-        }
+}
+
+std::string VersionUpdateModule::processRequest(const std::string& reqStr) {
+    sonic_json::Document doc;
+    doc.Parse(reqStr);
+
+    sonic_json::Document resp;
+    auto& alloc = resp.GetAllocator();
+    resp.SetObject();
+
+    if (doc.HasParseError()) {
+        resp.AddMember("success", sonic_json::Node(false), alloc);
+        resp.AddMember("error", sonic_json::Node("Parse error", alloc), alloc);
     } else {
-        respDoc.AddMember("error", "Unknown type", alloc);
+        std::string cmd;
+        if (doc.HasMember("command") && doc["command"].IsString()) {
+            cmd = doc["command"].GetString();
+        }
+
+        if (cmd == "get_version") {
+            resp.AddMember("success", sonic_json::Node(true), alloc);
+            std::lock_guard<std::mutex> lock(m_mutex);
+            resp.AddMember("version", sonic_json::Node(m_version, alloc), alloc);
+        } else if (cmd == "check_update") {
+            resp.AddMember("success", sonic_json::Node(true), alloc);
+            resp.AddMember("has_update", sonic_json::Node(false), alloc); // Mock response
+        } else {
+            resp.AddMember("success", sonic_json::Node(false), alloc);
+            resp.AddMember("error", sonic_json::Node("Unknown command", alloc), alloc);
+        }
     }
-    
+
     sonic_json::WriteBuffer buffer;
-    sonic_json::Writer<sonic_json::WriteBuffer> writer(buffer);
-    respDoc.Serialize(writer);
+    resp.Serialize(buffer);
     return buffer.ToString();
 }
 
-int VersionUpdateModule::sshExec(const std::string& ip, const std::string& cmd, std::string& output) {
-    // Fallback to key-based auth or assume sshpass is handled if password provided (not implemented here for simplicity)
-    // We use "ssh -o BatchMode=yes -o StrictHostKeyChecking=no user@ip cmd"
-    // Assuming 'root' user for embedded context or configurable
-    std::string user = "root"; 
-    std::string fullCmd = "ssh -o BatchMode=yes -o StrictHostKeyChecking=no " + user + "@" + ip + " \"" + cmd + "\" 2>&1";
-    
-    FILE* pipe = popen(fullCmd.c_str(), "r");
-    if (!pipe) return -1;
-    
-    char buffer[128];
-    while (fgets(buffer, 128, pipe) != NULL) {
-        output += buffer;
-    }
-    return pclose(pipe);
-}
-
-int VersionUpdateModule::scpSend(const std::string& ip, const std::string& localPath, const std::string& remotePath) {
-    std::string user = "root";
-    std::string fullCmd = "scp -o BatchMode=yes -o StrictHostKeyChecking=no " + localPath + " " + user + "@" + ip + ":" + remotePath;
-    int ret = system(fullCmd.c_str());
-    return ret;
-}
-
-}
+} // namespace Module

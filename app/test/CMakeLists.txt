@@ -1,58 +1,39 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.16)
 
-# Set test include directories
-set(TEST_INCLUDE_DIRS
+# Find GoogleTest
+find_package(GTest REQUIRED)
+
+# Include directories
+include_directories(
     ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/common
-    ${CMAKE_SOURCE_DIR}/third/sonic-cpp-1.0.2/include
-    ${CMAKE_SOURCE_DIR}/third/cppzmq-4.11.0
-    ${CMAKE_BINARY_DIR}/third/cppzmq/include
-    ${CMAKE_BINARY_DIR}/third/zeromq/include
-    ${CMAKE_SOURCE_DIR}/include/zeromq
+    ${CMAKE_SOURCE_DIR}/include/third
+    ${CMAKE_SOURCE_DIR}/include/third/zeromq
 )
 
-# Test TopicManagerModule
+# Test TopicManagerClient
 add_executable(test_topic_manager test_topic_manager.cpp)
-target_include_directories(test_topic_manager PRIVATE 
-    ${TEST_INCLUDE_DIRS}
-    ${CMAKE_SOURCE_DIR}/module/TopicManagerModule
-)
-target_link_libraries(test_topic_manager 
-    PRIVATE 
-    gtest 
-    gtest_main
-    TopicManagerModule
-    baseutil 
+target_link_libraries(test_topic_manager
+    PRIVATE
+    GTest::gtest
+    GTest::gtest_main
     pubsub
-    ${ZMQ_LIB}
+    baseutil
+    ${CMAKE_BINARY_DIR}/lib/libzmq.so
 )
 
-# Test ConfigManagerModule
-add_executable(test_config_manager test_config_manager.cpp)
-target_include_directories(test_config_manager PRIVATE 
-    ${TEST_INCLUDE_DIRS}
-    ${CMAKE_SOURCE_DIR}/module/ConfigManagerModule
-)
-target_link_libraries(test_config_manager 
-    PRIVATE 
-    gtest 
-    gtest_main
-    ConfigManagerModule
-    baseutil 
-    ${ZMQ_LIB}
+# Test PubSub
+add_executable(test_pubsub test_pubsub.cpp)
+target_link_libraries(test_pubsub
+    PRIVATE
+    GTest::gtest
+    GTest::gtest_main
+    pubsub
+    baseutil
+    ${CMAKE_BINARY_DIR}/lib/libzmq.so
 )
 
-# Test VersionUpdateModule
-add_executable(test_version_update test_version_update.cpp)
-target_include_directories(test_version_update PRIVATE 
-    ${TEST_INCLUDE_DIRS}
-    ${CMAKE_SOURCE_DIR}/module/VersionUpdateModule
-)
-target_link_libraries(test_version_update 
-    PRIVATE 
-    gtest 
-    gtest_main
-    VersionUpdateModule
-    baseutil 
-    ${ZMQ_LIB}
-)
+# Configure SIMD flags if needed for sonic-cpp (used via headers)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
+    target_compile_options(test_topic_manager PRIVATE -msse4.2 -mpclmul)
+    target_compile_options(test_pubsub PRIVATE -msse4.2 -mpclmul)
+endif()

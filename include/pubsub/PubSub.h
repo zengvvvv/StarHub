@@ -4,15 +4,9 @@
 #include <functional>
 #include <vector>
 #include "IData.h"
+#include "pubsub/PublishMode.h"
 
 namespace Utils {
-
-enum class PublishMode {
-    ZmqInproc,
-    ZmqTcp,
-    Shm,
-    Sync
-};
 
 struct Observer {
     long id;

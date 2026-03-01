@@ -1,16 +1,21 @@
 #pragma once
+
 #include "modulecore/IModule.h"
 #include <string>
-#include <atomic>
-#include <thread>
 #include <memory>
-#include "zmq.hpp"
+#include <mutex>
+#include <thread>
+#include "sonic/sonic.h"
+#include <zmq.hpp>
 
 namespace Module {
 
-class VersionUpdateModule : public IModule {
+class VersionUpdateModule : public Module::IModule {
 public:
-    bool load(const ModuleConfig& config) override;
+    VersionUpdateModule();
+    virtual ~VersionUpdateModule();
+
+    bool load(const Module::ModuleConfig& config) override;
     void init() override;
     bool start() override;
     void stop() override;
@@ -18,14 +23,20 @@ public:
     bool execute() override;
 
 private:
-    std::string m_name;
+    void handleRequest();
+    std::string processRequest(const std::string& reqStr);
+
+private:
+    std::string m_version = "1.0.0";
+    bool m_running = false;
+    std::unique_ptr<std::thread> m_thread;
+    
+    // ZMQ for external communication
     std::unique_ptr<zmq::context_t> m_ctx;
     std::unique_ptr<zmq::socket_t> m_sock;
-    std::string m_bindAddress = "tcp://*:15003";
+    std::string m_bindAddress = "tcp://*:15003"; // Different port from ConfigManager
 
-    std::string handleRequest(const std::string& reqStr);
-    int sshExec(const std::string& ip, const std::string& cmd, std::string& output);
-    int scpSend(const std::string& ip, const std::string& localPath, const std::string& remotePath);
+    std::mutex m_mutex;
 };
 
-}
+} // namespace Module

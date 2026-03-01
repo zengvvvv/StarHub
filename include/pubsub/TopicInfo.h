@@ -6,9 +6,10 @@
 namespace Utils {
 
 struct TopicInfo {
+    std::string topic;
+    std::string owner;
     PublishMode mode;
     std::string address;
-    std::string owner;
     uint16_t port;
 };
 
