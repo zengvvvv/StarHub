@@ -6,6 +6,11 @@
 
 namespace Utils {
 
+struct TopicDiscoveryResponse {
+    bool success;
+    std::vector<std::string> endpoints;
+};
+
 class TopicManagerClient {
 public:
     static TopicManagerClient& instance();
@@ -17,11 +22,11 @@ public:
     Utils::TopicResponse registerTopic(const std::string& topic, const std::string& owner, const std::vector<std::string>& prefer);
 
     // Query topic info
-    TopicInfo getTopicInfo(const std::string& topic, const std::string& owner);
+    TopicDiscoveryResponse queryTopic(const std::string& topic);
 
 private:
-    TopicManagerClient() = default;
-    ~TopicManagerClient() = default;
+    TopicManagerClient();
+    ~TopicManagerClient();
     TopicManagerClient(const TopicManagerClient&) = delete;
     TopicManagerClient& operator=(const TopicManagerClient&) = delete;
 };

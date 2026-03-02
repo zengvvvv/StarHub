@@ -17,7 +17,6 @@ public:
     bool startModule(const std::string& name);
     void stopModule(const std::string& name);
     void unloadModule(const std::string& name);
-    void executeAll(); // Run periodic tasks for all modules
     void startAll(); // Start all loaded modules
     void stopAll(); // Stop all loaded modules
 

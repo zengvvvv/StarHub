@@ -1,6 +1,7 @@
 #include "pubsub/TopicManagerClient.h"
 #include "baseutil/Logger.h"
 #include "zmq.hpp"
+#include "sonic/sonic.h"
 #include <mutex>
 
 namespace Utils {
@@ -18,73 +19,133 @@ TopicManagerClient& TopicManagerClient::instance() {
 void TopicManagerClient::setServiceAddress(const std::string& addr) {
     std::lock_guard<std::mutex> lock(g_tmMutex);
     g_tmAddress = addr;
-    g_tmSocket.reset();
-    g_tmCtx.reset();
+    // Reset connection if address changes
+    if (g_tmSocket) {
+        g_tmSocket->close();
+        g_tmSocket.reset();
+    }
+}
+
+TopicManagerClient::TopicManagerClient() {
+    g_tmCtx = std::make_unique<zmq::context_t>(1);
+}
+
+TopicManagerClient::~TopicManagerClient() {
+    // Clean up
 }
 
 Utils::TopicResponse TopicManagerClient::registerTopic(const std::string& topic, const std::string& owner, const std::vector<std::string>& prefer) {
     std::lock_guard<std::mutex> lock(g_tmMutex);
-    if (!g_tmCtx) {
-        g_tmCtx.reset(new zmq::context_t(1));
-        g_tmSocket.reset(new zmq::socket_t(*g_tmCtx, zmq::socket_type::req));
-        g_tmSocket->connect(g_tmAddress);
+    
+    // TopicResponse constructor: success, endpoint, error
+    Utils::TopicResponse response(false, "", "Unknown error");
+    std::cout << "DEBUG: registerTopic " << topic << std::endl;
+
+    try {
+        if (!g_tmSocket) {
+            g_tmSocket = std::make_unique<zmq::socket_t>(*g_tmCtx, zmq::socket_type::req);
+            g_tmSocket->set(zmq::sockopt::rcvtimeo, 2000); // 2s timeout
+            g_tmSocket->set(zmq::sockopt::sndtimeo, 2000);
+            g_tmSocket->connect(g_tmAddress);
+        }
+
+        sonic_json::Document doc;
+        auto& alloc = doc.GetAllocator();
+        doc.SetObject();
+        doc.AddMember("cmd", sonic_json::Node("register", alloc), alloc);
+        doc.AddMember("topic", sonic_json::Node(topic, alloc), alloc);
+        doc.AddMember("owner", sonic_json::Node(owner, alloc), alloc);
+        
+        sonic_json::Node preferArr(sonic_json::kArray);
+        for (const auto& p : prefer) {
+            preferArr.PushBack(sonic_json::Node(p, alloc), alloc);
+        }
+        doc.AddMember("prefer", std::move(preferArr), alloc);
+
+        sonic_json::WriteBuffer buffer;
+        doc.Serialize(buffer);
+        std::string reqStr = buffer.ToString();
+
+        zmq::message_t req(reqStr.data(), reqStr.size());
+        g_tmSocket->send(req, zmq::send_flags::none);
+
+        zmq::message_t rep;
+        auto res = g_tmSocket->recv(rep, zmq::recv_flags::none);
+        if (res) {
+            std::string repStr(static_cast<const char*>(rep.data()), rep.size());
+            sonic_json::Document respDoc;
+            respDoc.Parse(repStr);
+            
+            if (!respDoc.HasParseError() && respDoc.HasMember("success") && respDoc["success"].GetBool()) {
+                response.success = true;
+                response.error = "";
+                if (respDoc.HasMember("endpoint")) {
+                    response.endpoint = respDoc["endpoint"].GetString();
+                }
+            } else {
+                if (respDoc.HasMember("error")) {
+                    response.error = respDoc["error"].GetString();
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        response.error = e.what();
     }
-
-    Utils::TopicRequest req("PUBLISH_INIT", topic, owner, prefer);
-    std::string payload = req.encode();
-    zmq::message_t msg(payload.data(), payload.size());
-    g_tmSocket->send(msg, zmq::send_flags::none);
-
-    zmq::message_t respMsg;
-    auto res = g_tmSocket->recv(respMsg, zmq::recv_flags::none);
-    if (!res) {
-        return Utils::TopicResponse(false, "", "Timeout or error");
-    }
-
-    std::string respStr(static_cast<const char*>(respMsg.data()), respMsg.size());
-    Utils::TopicResponse resp(false, "", "");
-    resp.decode(respStr);
-    return resp;
+    
+    return response;
 }
 
-TopicInfo TopicManagerClient::getTopicInfo(const std::string& topic, const std::string& owner) {
+TopicDiscoveryResponse TopicManagerClient::queryTopic(const std::string& topic) {
     std::lock_guard<std::mutex> lock(g_tmMutex);
-    if (!g_tmCtx) {
-        g_tmCtx.reset(new zmq::context_t(1));
-        g_tmSocket.reset(new zmq::socket_t(*g_tmCtx, zmq::socket_type::req));
-        g_tmSocket->connect(g_tmAddress);
-    }
-
-    Utils::TopicRequest req("SUBSCRIBE_QUERY", topic, owner, {});
-    std::string payload = req.encode();
-    zmq::message_t msg(payload.data(), payload.size());
-    g_tmSocket->send(msg, zmq::send_flags::none);
-
-    zmq::message_t respMsg;
-    auto res = g_tmSocket->recv(respMsg, zmq::recv_flags::none);
-    if (!res) {
-        return {topic, owner, Utils::PublishMode::Sync, "", 0};
-    }
-
-    std::string respStr(static_cast<const char*>(respMsg.data()), respMsg.size());
-    Utils::TopicResponse resp(false, "", "");
-    resp.decode(respStr);
+    TopicDiscoveryResponse response;
+    response.success = false;
     
-    TopicInfo info;
-    info.topic = topic;
-    info.owner = owner;
-    info.port = 0;
-    if (resp.success) {
-        info.address = resp.endpoint;
-        if (info.address.find("inproc") != std::string::npos) {
-            info.mode = Utils::PublishMode::ZmqInproc;
-        } else {
-            info.mode = Utils::PublishMode::ZmqTcp;
+    try {
+        if (!g_tmSocket) {
+            g_tmSocket = std::make_unique<zmq::socket_t>(*g_tmCtx, zmq::socket_type::req);
+            g_tmSocket->set(zmq::sockopt::rcvtimeo, 2000);
+            g_tmSocket->set(zmq::sockopt::sndtimeo, 2000);
+            g_tmSocket->connect(g_tmAddress);
         }
-    } else {
-        info.mode = Utils::PublishMode::Sync;
+
+        sonic_json::Document doc;
+        auto& alloc = doc.GetAllocator();
+        doc.SetObject();
+        doc.AddMember("cmd", sonic_json::Node("query", alloc), alloc);
+        doc.AddMember("topic", sonic_json::Node(topic, alloc), alloc);
+
+        sonic_json::WriteBuffer buffer;
+        doc.Serialize(buffer);
+        std::string reqStr = buffer.ToString();
+
+        zmq::message_t req(reqStr.data(), reqStr.size());
+        g_tmSocket->send(req, zmq::send_flags::none);
+
+        zmq::message_t rep;
+        auto res = g_tmSocket->recv(rep, zmq::recv_flags::none);
+        if (res) {
+             std::string repStr(static_cast<const char*>(rep.data()), rep.size());
+             sonic_json::Document respDoc;
+             respDoc.Parse(repStr);
+
+             if (!respDoc.HasParseError() && respDoc.HasMember("success") && respDoc["success"].GetBool()) {
+                 response.success = true;
+                 if (respDoc.HasMember("endpoint")) {
+                     std::string eps = respDoc["endpoint"].GetString();
+                     // split by ;
+                     size_t pos = 0;
+                     while ((pos = eps.find(';')) != std::string::npos) {
+                         response.endpoints.push_back(eps.substr(0, pos));
+                         eps.erase(0, pos + 1);
+                     }
+                     if (!eps.empty()) response.endpoints.push_back(eps);
+                 }
+             }
+        }
+    } catch (...) {
     }
-    return info;
+
+    return response;
 }
 
 }

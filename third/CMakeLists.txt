@@ -1,9 +1,12 @@
-cmake_minimum_required(VERSION 3.16)
-project(ThirdParty)
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
-include(cmake/ZeroMQConfig.cmake)
-include(cmake/GTestConfig.cmake)
-include(cmake/SonicCppConfig.cmake)
-include(cmake/ShineSerialConfig.cmake)
-include(cmake/SpdlogConfig.cmake)
-# include(cmake/LibSSH2Config.cmake) # Disabled due to missing OpenSSL headers
+include(SpdlogConfig)
+include(ZeroMQConfig)
+include(GTestConfig)
+include(SonicCppConfig)
+include(ShineSerialConfig)
+include(LibSSH2Config)
+
+add_custom_target(third_party_all ALL
+    DEPENDS spdlog libzmq gtest sonic shine_serial install_libssh2
+)

@@ -2,39 +2,31 @@
 #include "baseutil/Logger.h"
 #include "baseutil/Config.h"
 #include "datatypes/DataTypes.h"
-#include <iostream>
-#include <sstream>
+#include "sonic/sonic.h"
 
 #ifdef PUBSUB_WITH_ZMQ
-#include "zmq.hpp"
+#include "zeromq/zmq.hpp"
 #endif
 
 namespace Module {
 
 bool TopicManagerModule::load(const ModuleConfig& config) {
+    if (!IModule::load(config)) return false;
     m_name = config.name;
     auto& cfg = Utils::Config::instance();
-    // Use module name "TopicManager" as section
     m_bindAddress = cfg.getConfig("TopicManager", "bind_address", std::string("tcp://*:15001"));
     m_startPort = static_cast<uint16_t>(cfg.getConfig("TopicManager", "start_port", 15100));
     m_endPort = static_cast<uint16_t>(cfg.getConfig("TopicManager", "end_port", 15999));
     
     size_t count = m_endPort >= m_startPort ? (m_endPort - m_startPort + 1) : 0;
-    if (count > 0) {
-        m_portBitmap.assign(count, false);
-    } else {
-        Utils::Logger::log(Utils::LogLevel::ERROR, "Invalid port range for TopicManagerModule");
-        return false;
-    }
+    if (count > 0) m_portBitmap.assign(count, false);
+    else return false;
     
-    Utils::Logger::log(Utils::LogLevel::INFO, "TopicManagerModule loaded. Bind: " + m_bindAddress + 
-        ", Ports: " + std::to_string(m_startPort) + "-" + std::to_string(m_endPort));
+    BaseUtil::Logger::getInstance(m_name)->info("TopicManagerModule loaded. Bind: " + m_bindAddress);
     return true;
 }
 
-void TopicManagerModule::init() {
-    // Initialization logic if any
-}
+void TopicManagerModule::init() {}
 
 bool TopicManagerModule::start() {
     if (m_run) return true;
@@ -48,44 +40,36 @@ bool TopicManagerModule::start() {
 void TopicManagerModule::stop() {
     m_run = false;
 #ifdef PUBSUB_WITH_ZMQ
-    // We need to break the zmq loop. Usually by connecting to it and sending a stop signal or using a poller with timeout.
-    // For simplicity here, we just detach or let it run until process exit if it doesn't support clean shutdown easily without context termination.
-    // But better to use context shutdown if we had shared context. Here we use local context in serve().
-    // We will just join if possible.
-#endif
     if (m_th.joinable()) m_th.join();
+#endif
 }
 
-void TopicManagerModule::unload() {
-    stop();
-}
+void TopicManagerModule::unload() { stop(); }
 
 #ifdef PUBSUB_WITH_ZMQ
 void TopicManagerModule::serve() {
     zmq::context_t ctx(1);
     zmq::socket_t sock(ctx, zmq::socket_type::rep);
-    try {
-        sock.bind(m_bindAddress);
-    } catch (const zmq::error_t& e) {
-        Utils::Logger::log(Utils::LogLevel::ERROR, "TopicManager failed to bind " + m_bindAddress + ": " + e.what());
+    sock.set(zmq::sockopt::rcvtimeo, 500);
+    
+    try { sock.bind(m_bindAddress); }
+    catch (const zmq::error_t& e) {
+        BaseUtil::Logger::getInstance(m_name)->error("Bind error: " + std::string(e.what()));
         return;
     }
     
+    BaseUtil::Logger::getInstance(m_name)->info("TopicManager serving at " + m_bindAddress);
+
     while (m_run) {
         zmq::message_t msg;
         try {
-            // Use a timeout to allow checking m_run
-            sock.set(zmq::sockopt::rcvtimeo, 500); 
             auto res = sock.recv(msg, zmq::recv_flags::none);
-            if (!res) continue; // Timeout
-            
+            if (!res) continue;
             std::string reqStr(static_cast<const char*>(msg.data()), msg.size());
             std::string respStr = handleRequest(reqStr);
-            
             zmq::message_t resp(respStr.data(), respStr.size());
             sock.send(resp, zmq::send_flags::none);
         } catch (const zmq::error_t& e) {
-            Utils::Logger::log(Utils::LogLevel::ERROR, "TopicManager serve error: " + std::string(e.what()));
             if (e.num() == ETERM) break;
         }
     }
@@ -93,32 +77,39 @@ void TopicManagerModule::serve() {
 #endif
 
 std::string TopicManagerModule::handleRequest(const std::string& s) {
-    Utils::TopicRequest req("", "", "", {});
-    if (!req.decode(s)) {
-        Utils::TopicResponse resp(false, "", "decode error");
-        return resp.encode();
-    }
+    sonic_json::Document doc;
+    doc.Parse(s);
+    if (doc.HasParseError()) return "{\"error\":\"parse error\"}";
+
+    if (!doc.HasMember("cmd")) return "{\"error\":\"missing cmd\"}";
+    std::string cmd = doc["cmd"].GetString();
     
-    if (req.type == "PUBLISH_INIT") {
-        return replyPublishInit(req.topic, req.owner, req.prefer);
-    } else if (req.type == "SUBSCRIBE_QUERY") {
-        return replySubscribeQuery(req.topic);
-    } else if (req.type == "UNREGISTER") {
-        return replyUnregister(req.topic, req.owner);
-    } else if (req.type == "PING") {
-        Utils::TopicResponse resp(true, "", "");
-        return resp.encode();
+    if (cmd == "register") {
+        std::vector<std::string> prefer;
+        if (doc.HasMember("prefer") && doc["prefer"].IsArray()) {
+            auto& arr = doc["prefer"];
+            for (size_t i = 0; i < arr.Size(); ++i) prefer.push_back(arr[i].GetString());
+        }
+        if (doc.HasMember("topic") && doc.HasMember("owner")) {
+            return replyPublishInit(doc["topic"].GetString(), doc["owner"].GetString(), prefer);
+        }
+    } else if (cmd == "subscribe" || cmd == "query") {
+        if (doc.HasMember("topic")) {
+            return replySubscribeQuery(doc["topic"].GetString());
+        }
+    } else if (cmd == "unregister") {
+        if (doc.HasMember("topic") && doc.HasMember("owner")) {
+            return replyUnregister(doc["topic"].GetString(), doc["owner"].GetString());
+        }
     }
-    
-    Utils::TopicResponse resp(false, "", "unknown type");
-    return resp.encode();
+    return "{\"error\":\"unknown cmd or missing args\"}";
 }
 
 uint16_t TopicManagerModule::allocatePort() {
     for (size_t i = 0; i < m_portBitmap.size(); ++i) {
         if (!m_portBitmap[i]) {
             m_portBitmap[i] = true;
-            return m_startPort + static_cast<uint16_t>(i);
+            return m_startPort + i;
         }
     }
     return 0;
@@ -127,74 +118,89 @@ uint16_t TopicManagerModule::allocatePort() {
 void TopicManagerModule::releasePort(uint16_t port) {
     if (port >= m_startPort && port <= m_endPort) {
         size_t idx = port - m_startPort;
-        if (idx < m_portBitmap.size()) {
-            m_portBitmap[idx] = false;
-        }
+        if (idx < m_portBitmap.size()) m_portBitmap[idx] = false;
     }
 }
 
 std::string TopicManagerModule::replyPublishInit(const std::string& topic, const std::string& owner, const std::vector<std::string>& prefer) {
-    // Check if exists
     if (m_topicTable.find(topic) != m_topicTable.end()) {
-        // Already exists
-        Utils::TopicResponse resp(true, m_topicTable[topic].address, "");
-        return resp.encode();
+        auto& info = m_topicTable[topic];
+        if (info.owner == owner) {
+            sonic_json::Document resp;
+            auto& alloc = resp.GetAllocator();
+            resp.SetObject();
+            resp.AddMember("success", sonic_json::Node(true), alloc);
+            // Construct string first to ensure lifetime or copy
+            std::string ep = "tcp://*:" + std::to_string(info.port);
+            resp.AddMember("endpoint", sonic_json::Node(ep, alloc), alloc);
+            
+            sonic_json::WriteBuffer buffer;
+            resp.Serialize(buffer);
+            return buffer.ToString();
+        }
+        return "{\"success\":false,\"error\":\"Topic exists\"}";
     }
     
-    // Allocate port
     uint16_t port = allocatePort();
-    if (port == 0) {
-        Utils::TopicResponse resp(false, "", "no ports");
-        return resp.encode();
-    }
-    
-    std::string endpoint = "tcp://*:" + std::to_string(port); // In reality should use host IP
-    // But for now binding to * is fine for the publisher
-    // Wait, the endpoint returned to publisher is what THEY bind to.
-    // The endpoint returned to SUBSCRIBER is what they connect to.
-    // Usually Pub/Sub in ZMQ: Publisher binds, Subscriber connects.
-    // So we return "tcp://*:PORT" to publisher to bind.
+    if (port == 0) return "{\"success\":false,\"error\":\"No ports\"}";
     
     Utils::TopicInfo info;
-    info.address = endpoint;
+    info.topic = topic;
+    info.owner = owner;
     info.port = port;
-    info.mode = Utils::PublishMode::ZmqTcp;
+    info.address = "tcp://127.0.0.1:" + std::to_string(port);
     m_topicTable[topic] = info;
     
-    Utils::TopicResponse resp(true, endpoint, "");
-    return resp.encode();
+    sonic_json::Document resp;
+    auto& alloc = resp.GetAllocator();
+    resp.SetObject();
+    resp.AddMember("success", sonic_json::Node(true), alloc);
+    std::string endpoint = "tcp://*:" + std::to_string(port);
+    resp.AddMember("endpoint", sonic_json::Node(endpoint, alloc), alloc);
+    
+    sonic_json::WriteBuffer buffer;
+    resp.Serialize(buffer);
+    return buffer.ToString();
 }
 
 std::string TopicManagerModule::replySubscribeQuery(const std::string& topic) {
-    if (m_topicTable.find(topic) != m_topicTable.end()) {
-        // We need to return the connect address.
-        // If publisher bound to "tcp://*:PORT", subscriber needs "tcp://HOST:PORT".
-        // For local dev, localhost is fine.
-        std::string ep = m_topicTable[topic].address;
-        // Replace * with localhost for simplicity in this env
-        size_t pos = ep.find("*");
-        if (pos != std::string::npos) {
-            ep.replace(pos, 1, "localhost");
+    std::string endpoints;
+    bool first = true;
+    for (const auto& pair : m_topicTable) {
+        bool match = false;
+        if (topic.back() == '*') {
+             std::string prefix = topic.substr(0, topic.size() - 1);
+             if (pair.first.rfind(prefix, 0) == 0) match = true;
+        } else {
+             if (pair.first == topic) match = true;
         }
-        Utils::TopicResponse resp(true, ep, "");
-        return resp.encode();
+
+        if (match) {
+            if (!first) endpoints += ";";
+            endpoints += pair.second.address;
+            first = false;
+        }
     }
-    Utils::TopicResponse resp(false, "", "not found");
-    return resp.encode();
+    
+    sonic_json::Document resp;
+    auto& alloc = resp.GetAllocator();
+    resp.SetObject();
+    resp.AddMember("success", sonic_json::Node(true), alloc);
+    resp.AddMember("endpoint", sonic_json::Node(endpoints, alloc), alloc);
+    
+    sonic_json::WriteBuffer buffer;
+    resp.Serialize(buffer);
+    return buffer.ToString();
 }
 
 std::string TopicManagerModule::replyUnregister(const std::string& topic, const std::string& owner) {
     auto it = m_topicTable.find(topic);
-    if (it != m_topicTable.end()) {
-        // Extract port and release
-        // ... simple parsing ...
-        // Remove
+    if (it != m_topicTable.end() && it->second.owner == owner) {
+        releasePort(it->second.port);
         m_topicTable.erase(it);
-        Utils::TopicResponse resp(true, "", "");
-        return resp.encode();
+        return "{\"success\":true}";
     }
-    Utils::TopicResponse resp(false, "", "not found");
-    return resp.encode();
+    return "{\"success\":false}";
 }
 
 }

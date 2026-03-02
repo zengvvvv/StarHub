@@ -88,14 +88,16 @@ public:
         }
 
         // 尝试连接 ZMQ
-        auto info = TopicManagerClient::instance().getTopicInfo(topic, owner);
-        if (!info.address.empty()) {
+        auto resp = TopicManagerClient::instance().queryTopic(topic);
+        if (resp.success && !resp.endpoints.empty()) {
 #ifdef PUBSUB_WITH_ZMQ
             std::lock_guard<std::mutex> zlock(m_zmqMutex);
             if (m_subSockets.find(topic) == m_subSockets.end()) {
                 try {
                     auto sock = std::make_shared<zmq::socket_t>(*m_zctx, zmq::socket_type::sub);
-                    sock->connect(info.address);
+                    for (const auto& ep : resp.endpoints) {
+                        sock->connect(ep);
+                    }
                     sock->set(zmq::sockopt::subscribe, "");
                     m_subSockets[topic] = sock;
                 } catch (const zmq::error_t& e) {

@@ -1,28 +1,14 @@
-set(SPDLOG_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/spdlog-1.17.0)
+set(SPDLOG_BUILD_SHARED OFF CACHE BOOL "Build spdlog as shared lib" FORCE)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON CACHE BOOL "Build with -fPIC" FORCE)
 
-# Define spdlog library
-add_library(spdlog STATIC
-    ${SPDLOG_SOURCE_DIR}/src/spdlog.cpp
-    ${SPDLOG_SOURCE_DIR}/src/stdout_sinks.cpp
-    ${SPDLOG_SOURCE_DIR}/src/color_sinks.cpp
-    ${SPDLOG_SOURCE_DIR}/src/file_sinks.cpp
-    ${SPDLOG_SOURCE_DIR}/src/async.cpp
-    ${SPDLOG_SOURCE_DIR}/src/cfg.cpp
-)
+add_subdirectory(spdlog-1.17.0)
 
-target_include_directories(spdlog PUBLIC ${SPDLOG_SOURCE_DIR}/include)
-target_compile_definitions(spdlog PUBLIC SPDLOG_COMPILED_LIB)
-
-# Install rule
-add_custom_target(install_spdlog ALL
+add_custom_target(install_spdlog_headers
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/include/third/spdlog
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${SPDLOG_SOURCE_DIR}/include/spdlog
-        ${CMAKE_SOURCE_DIR}/include/third/spdlog
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_FILE:spdlog>
-        ${CMAKE_BINARY_DIR}/lib/$<TARGET_FILE_NAME:spdlog>
-    COMMENT "Installing Spdlog artifacts"
+    ${CMAKE_CURRENT_SOURCE_DIR}/spdlog-1.17.0/include/spdlog
+    ${CMAKE_SOURCE_DIR}/include/third/spdlog
+    COMMENT "Copying spdlog headers to include/third/spdlog"
 )
 
-add_dependencies(install_spdlog spdlog)
+add_dependencies(spdlog install_spdlog_headers)

@@ -133,12 +133,6 @@ void ModuleManager::stopAll() {
     }
 }
 
-void ModuleManager::executeAll() {
-    for (auto& pair : m_modules) {
-        pair.second->execute();
-    }
-}
-
 std::shared_ptr<IModule> ModuleManager::getModule(const std::string& name) {
     if (m_modules.find(name) != m_modules.end()) return m_modules[name];
     return nullptr;
