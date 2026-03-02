@@ -1,6 +1,6 @@
 option(WITH_PERF_TOOL "Build perf-tool" OFF)
-option(BUILD_SHARED "Build Shared" ON)
-option(BUILD_STATIC "Build Static" OFF)
+option(BUILD_SHARED "Build Shared" OFF)
+option(BUILD_STATIC "Build Static" ON)
 option(BUILD_TESTS "Build Tests" OFF)
 
 add_subdirectory(zeromq-4.3.5)
@@ -24,4 +24,10 @@ add_custom_target(install_zeromq_headers
     COMMENT "Copying ZeroMQ and cppzmq headers to include/third/zeromq"
 )
 
-add_dependencies(libzmq install_zeromq_headers)
+if(TARGET libzmq)
+    add_dependencies(libzmq install_zeromq_headers)
+endif()
+
+if(TARGET libzmq-static)
+    add_dependencies(libzmq-static install_zeromq_headers)
+endif()

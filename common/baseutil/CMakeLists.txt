@@ -2,7 +2,6 @@ add_library(baseutil SHARED
     Logger.cpp
     Config.cpp
     JsonWrapper.cpp
-    JsonConfig.cpp
 )
 target_include_directories(baseutil PUBLIC 
     ${CMAKE_SOURCE_DIR}/include 
