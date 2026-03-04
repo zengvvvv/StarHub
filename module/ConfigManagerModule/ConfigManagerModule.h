@@ -29,7 +29,8 @@ private:
     std::string m_bindAddress = "tcp://*:15002";
 
     std::atomic<bool> m_running{false};
-    std::unique_ptr<std::thread> m_thread;
+    // N+0 Mode: No internal thread needed
+    // std::unique_ptr<std::thread> m_thread;
 
     void loadConfigFromFile();
     bool saveConfigToFile();

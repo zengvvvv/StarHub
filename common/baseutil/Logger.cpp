@@ -104,8 +104,8 @@ Logger::Logger(const std::string& moduleName)
 }
 
 void Logger::init() {
-    // If no ZMQ address set, default to localhost:15004 (LogManager default)
-    std::string addr = s_zmqAddress.empty() ? "tcp://localhost:15004" : s_zmqAddress;
+    // If no ZMQ address set, default to localhost:15003 (LogManager default)
+    std::string addr = s_zmqAddress.empty() ? "tcp://localhost:15003" : s_zmqAddress;
     
     // Create sink
     auto sink = std::make_shared<ZmqSink<std::mutex>>(addr, m_moduleName);

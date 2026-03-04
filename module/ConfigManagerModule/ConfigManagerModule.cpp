@@ -26,20 +26,12 @@ void ConfigManagerModule::init() {
 
 bool ConfigManagerModule::start() {
     m_running = true;
-    m_thread = std::make_unique<std::thread>([this]() {
-        while (m_running) {
-            execute();
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-    });
+    // N+0 Mode: Driven by Main Loop via execute()
     return true;
 }
 
 void ConfigManagerModule::stop() {
     m_running = false;
-    if (m_thread && m_thread->joinable()) {
-        m_thread->join();
-    }
     if (m_sock) m_sock->close();
     if (m_ctx) m_ctx->close();
 }
@@ -50,13 +42,18 @@ bool ConfigManagerModule::execute() {
     if (!m_sock) return false;
     zmq::message_t msg;
     try {
-        m_sock->set(zmq::sockopt::rcvtimeo, 10);
-        auto res = m_sock->recv(msg, zmq::recv_flags::none);
+        // N+0 Mode: Must be non-blocking
+        auto res = m_sock->recv(msg, zmq::recv_flags::dontwait);
         if (res) {
             std::string reqStr(static_cast<const char*>(msg.data()), msg.size());
             std::string respStr = handleRequest(reqStr);
             zmq::message_t resp(respStr.data(), respStr.size());
             m_sock->send(resp, zmq::send_flags::none);
+        }
+    } catch (const zmq::error_t& e) {
+        // Ignore EAGAIN (no message)
+        if (e.num() != EAGAIN) {
+             // Log error if needed
         }
     } catch (...) {}
     return true;

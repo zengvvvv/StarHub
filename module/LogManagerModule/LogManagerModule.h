@@ -26,20 +26,23 @@ public:
     void unload() override;
 
 private:
-    void run();
+    // N+0 Mode: Driven by Main Loop
+    // void run();
+    virtual bool execute() override;
     std::shared_ptr<spdlog::logger> getFileLogger(const std::string& moduleName);
 
     std::shared_ptr<zmq::context_t> m_context;
     std::unique_ptr<zmq::socket_t> m_socket;
     
     std::atomic<bool> m_running;
-    std::unique_ptr<std::thread> m_thread;
+    // N+0 Mode: No internal threads
+    // std::unique_ptr<std::thread> m_thread;
 
     std::mutex m_loggersMutex;
     std::map<std::string, std::shared_ptr<spdlog::logger>> m_fileLoggers;
     std::set<std::string> m_connectedEndpoints;
-    std::unique_ptr<std::thread> m_discoveryThread;
-    void discoveryLoop();
+    // std::unique_ptr<std::thread> m_discoveryThread;
+    // void discoveryLoop();
 };
 
 } // namespace Module

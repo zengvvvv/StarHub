@@ -20,8 +20,8 @@ public:
     void start() {
         try {
             m_repSock->bind("tcp://*:15001");
-            m_pubSock->bind("tcp://*:15002");
-            std::cout << "TopicManager: Started on 15001 (REP) and 15002 (PUB)" << std::endl;
+            m_pubSock->bind("tcp://*:15005");
+            std::cout << "TopicManager: Started on 15001 (REP) and 15005 (PUB)" << std::endl;
         } catch (const zmq::error_t& e) {
             std::cerr << "TopicManager: Bind failed: " << e.what() << std::endl;
             return;

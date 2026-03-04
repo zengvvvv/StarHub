@@ -22,7 +22,8 @@ public:
 private:
     std::string m_name;
     std::atomic<bool> m_run{false};
-    std::thread m_th;
+    // N+0 Mode: No internal thread needed
+    // std::thread m_th;
     std::map<std::string, Utils::TopicInfo> m_topicTable;
     std::vector<bool> m_portBitmap;
     uint16_t m_startPort = 15100;
@@ -30,7 +31,10 @@ private:
     std::string m_bindAddress = "tcp://*:15001";
 
 #ifdef PUBSUB_WITH_ZMQ
-    void serve();
+    // N+0 Mode: Driven by Main Loop
+    // void serve();
+    std::unique_ptr<zmq::context_t> m_context;
+    std::unique_ptr<zmq::socket_t> m_socket;
 #endif
     std::string handleRequest(const std::string& s);
     uint16_t allocatePort();
@@ -38,6 +42,9 @@ private:
     std::string replyPublishInit(const std::string& topic, const std::string& owner, const std::vector<std::string>& prefer);
     std::string replySubscribeQuery(const std::string& topic);
     std::string replyUnregister(const std::string& topic, const std::string& owner);
+    
+    // N+0 Mode
+    virtual bool execute() override;
 };
 
 }

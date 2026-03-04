@@ -26,7 +26,7 @@ public:
     // 设置服务地址 (默认 tcp://localhost:15001)
     void setServiceAddress(const std::string& addr);
     
-    // 获取广播订阅地址 (默认 tcp://localhost:15002)
+    // 获取广播订阅地址 (默认 tcp://localhost:15005)
     std::string getDiscoveryAddress() const;
 
     // 注册主题 (仅更新本地状态，由 tick() 驱动心跳)
@@ -47,7 +47,7 @@ private:
     std::mutex m_mutex;
     std::vector<TopicInfo> m_topics;
     std::string m_serverAddr = "tcp://localhost:15001";
-    std::string m_discoveryAddr = "tcp://localhost:15002";
+    std::string m_discoveryAddr = "tcp://localhost:15005";
     
     std::unique_ptr<void, std::function<void(void*)>> m_ctx; // 使用 void* 避免头文件依赖 zmq
     std::unique_ptr<void, std::function<void(void*)>> m_sock;

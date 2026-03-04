@@ -4,6 +4,8 @@
 #include <atomic>
 #include <string>
 
+#include <chrono>
+
 namespace Module {
 
 class StatusMonitorModule : public IModule {
@@ -18,11 +20,16 @@ public:
     void stop() override;
     // 卸载资源
     void unload() override;
+    
+    // N+0 Mode
+    virtual bool execute() override;
 
 private:
     std::string m_name;
-    std::thread m_th;
+    // std::thread m_th; // N+0 Mode
     std::atomic<bool> m_run{false};
+    std::chrono::steady_clock::time_point m_lastExecTime;
+    bool m_ok{true};
 };
 
 }

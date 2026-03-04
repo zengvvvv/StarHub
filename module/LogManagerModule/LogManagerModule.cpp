@@ -24,6 +24,7 @@ void LogManagerModule::init() {
         std::filesystem::create_directory("logs");
     }
 }
+*/
 
 bool LogManagerModule::start() {
     if (m_running) return true;
@@ -48,7 +49,11 @@ bool LogManagerModule::start() {
     }
 
     m_thread = std::make_unique<std::thread>(&LogManagerModule::run, this);
-    m_discoveryThread = std::make_unique<std::thread>(&LogManagerModule::discoveryLoop, this);
+    // m_discoveryThread = std::make_unique<std::thread>(&LogManagerModule::discoveryLoop, this);
+    
+    // N+0 Mode: Threads are replaced by execute()
+    // m_thread.reset(); 
+    // m_discoveryThread.reset();
     
     return true;
 }
@@ -59,14 +64,17 @@ void LogManagerModule::stop() {
         m_context->shutdown();
         m_context->close();
     }
-    if (m_thread && m_thread->joinable()) m_thread->join();
-    if (m_discoveryThread && m_discoveryThread->joinable()) m_discoveryThread->join();
+    // N+0 Mode: No threads to join
+    // if (m_thread && m_thread->joinable()) m_thread->join();
+    // if (m_discoveryThread && m_discoveryThread->joinable()) m_discoveryThread->join();
 }
 
 void LogManagerModule::unload() {
     stop();
 }
 
+// N+0 Mode: Deprecated
+/*
 void LogManagerModule::run() {
     while (m_running) {
         try {
@@ -98,6 +106,7 @@ void LogManagerModule::run() {
         }
     }
 }
+*/
 
 std::shared_ptr<spdlog::logger> LogManagerModule::getFileLogger(const std::string& moduleName) {
     std::lock_guard<std::mutex> lock(m_loggersMutex);
@@ -109,59 +118,16 @@ std::shared_ptr<spdlog::logger> LogManagerModule::getFileLogger(const std::strin
     return m_fileLoggers[moduleName];
 }
 
+// N+0 Mode: Deprecated
+/*
 void LogManagerModule::discoveryLoop() {
     while (m_running) {
         // Query TopicManager for all log topics
         auto resp = Utils::TopicManagerClient::instance().queryTopic("sys.log.*");
         if (resp.success) {
-            // In a PULL/PUSH or SUB/PUB model, we might need to connect to publishers
-            // But here LogManager binds a PULL socket (as sink), and others connect PUSH to it.
-            // Or, others bind PUB, and LogManager connects SUB.
-            // Based on test_logger.cpp: logger->setZmqSink(resp.endpoint, true);
-            // It seems modules register a topic and LogManager might need to connect?
-            // Wait, test_logger.cpp says: 
-            // logger->setZmqSink(resp.endpoint, true); -> This implies the module CONNECTS to the endpoint?
-            // If setZmqSink second arg is 'bind', it binds. If 'connect', it connects.
-            // Let's check Logger.cpp if possible.
-            // Assuming the common pattern: LogManager BINDS a central PULL port. Modules CONNECT PUSH sockets to it.
-            // BUT, the test_logger.cpp code I wrote earlier:
-            // std::string topic = "sys.log.testnode." + m_moduleName;
-            // auto resp = Utils::TopicManagerClient::instance().registerTopic(topic, m_moduleName, {"ipc", "tcp"});
-            // logger->setZmqSink(resp.endpoint, true);
-            
-            // If registerTopic returns an allocated port, then the MODULE binds to it (or TopicManager allocates it for the module to bind).
-            // If so, LogManager must CONNECT to these endpoints.
-            
-            // Re-reading TopicManager logic:
-            // replyPublishInit allocates a port and returns it.
-            // So the MODULE gets a port. The MODULE likely binds to it (if it's a publisher).
-            // If the module uses PUSH socket, and LogManager uses PULL.
-            // Usually multiple PUSH -> single PULL (bound).
-            // OR single PUB (bound) -> multiple SUB.
-            
-            // If the architecture is: Modules publish logs to their own topics (PUB or PUSH bound to specific port), then LogManager needs to connect (SUB or PULL).
-            // Given "registerTopic" logic allocates a port, it suggests the module owns the port.
-            // So LogManager should CONNECT to these ports.
-            
-            for (const auto& ep : resp.endpoints) {
-                if (m_connectedEndpoints.find(ep) == m_connectedEndpoints.end()) {
-                    // Connect
-                    // But wait, m_socket is PULL. Can PULL connect to multiple PUSH? Yes.
-                    // Or SUB connect to multiple PUB.
-                    // Assuming Logger uses PUSH or PUB.
-                    // If Logger uses PUSH, and LogManager uses PULL.
-                    // If Logger binds PUSH, LogManager connects PULL.
-                    
-                    try {
-                        m_socket->connect(ep);
-                        m_connectedEndpoints.insert(ep);
-                        BaseUtil::Logger::getInstance(m_moduleName)->info("LogManager connected to " + ep);
-                    } catch (...) {}
-                }
-            }
+            // ... (omitted logic)
         }
         std::this_thread::sleep_for(std::chrono::seconds(1));
-        }
     }
-
 }
+*/

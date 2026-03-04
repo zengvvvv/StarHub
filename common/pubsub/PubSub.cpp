@@ -79,7 +79,7 @@ long PubSub::subscribe(const std::string& topic, const std::string& owner, Callb
     
     // 订阅逻辑现在是被动的：
     // 1. 记录我们对该 topic 感兴趣 (通过 m_callbacks)
-    // 2. run() 中监听 15002 广播
+    // 2. run() 中监听 15005 广播
     // 3. 收到广播 -> 检查是否有人订阅 -> 建立连接
     
     return 0; // 简化返回 handle
@@ -143,7 +143,7 @@ void PubSub::run() {
     Utils::Thread::setThreadName("PubSub");
     
 #ifdef PUBSUB_WITH_ZMQ
-    // 1. 建立 Discovery 监听 socket (15002)
+    // 1. 建立 Discovery 监听 socket (15005)
     std::shared_ptr<zmq::socket_t> discSock;
     try {
         discSock = std::make_shared<zmq::socket_t>(*m_zctx, zmq::socket_type::sub);

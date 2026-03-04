@@ -58,7 +58,9 @@ void VersionUpdateModule::unload() {
 }
 
 bool VersionUpdateModule::execute() {
-    // Main loop logic if needed, but we use a separate thread for ZMQ handling
+    if (!m_running) return false;
+    // N+0 Mode: Execute periodic task
+    this->handleRequest();
     return true;
 }
 

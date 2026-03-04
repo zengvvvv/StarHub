@@ -58,9 +58,9 @@ int main(int argc, char* argv[]) {
     // 5. Main Loop (Single Threaded Event Loop)
     // Optimization: Use main thread for periodic tasks instead of dedicated threads.
     while (true) {
-        // Sleep for a short interval (e.g. 100ms or 1s) to avoid busy loop
-        // For watchdog 1s is sufficient.
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        // Sleep for a short interval (e.g. 100ms) to allow responsive handling
+        // N+0 Mode: Main loop drives module execution
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
         
         // Periodic check for config updates
         Utils::Config::instance().checkReload();

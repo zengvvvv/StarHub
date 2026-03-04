@@ -26,54 +26,57 @@ bool TopicManagerModule::load(const ModuleConfig& config) {
     return true;
 }
 
-void TopicManagerModule::init() {}
+void TopicManagerModule::init() {
+#ifdef PUBSUB_WITH_ZMQ
+    try {
+        m_context = std::make_unique<zmq::context_t>(1);
+        m_socket = std::make_unique<zmq::socket_t>(*m_context, zmq::socket_type::rep);
+        m_socket->set(zmq::sockopt::linger, 0);
+        m_socket->bind(m_bindAddress);
+        BaseUtil::Logger::getInstance(m_name)->info("TopicManager serving at " + m_bindAddress);
+    } catch (const std::exception& e) {
+        BaseUtil::Logger::getInstance(m_name)->error("Init failed: " + std::string(e.what()));
+    }
+#endif
+}
 
 bool TopicManagerModule::start() {
     if (m_run) return true;
     m_run = true;
-#ifdef PUBSUB_WITH_ZMQ
-    m_th = std::thread(&TopicManagerModule::serve, this);
-#endif
+    // N+0 Mode: Driven by Main Loop via execute()
     return true;
 }
 
 void TopicManagerModule::stop() {
     m_run = false;
-#ifdef PUBSUB_WITH_ZMQ
-    if (m_th.joinable()) m_th.join();
-#endif
+    // N+0 Mode: No thread to join
 }
 
 void TopicManagerModule::unload() { stop(); }
 
+bool TopicManagerModule::execute() {
+    if (!m_run) return false;
 #ifdef PUBSUB_WITH_ZMQ
-void TopicManagerModule::serve() {
-    zmq::context_t ctx(1);
-    zmq::socket_t sock(ctx, zmq::socket_type::rep);
-    sock.set(zmq::sockopt::rcvtimeo, 500);
-    
-    try { sock.bind(m_bindAddress); }
-    catch (const zmq::error_t& e) {
-        BaseUtil::Logger::getInstance(m_name)->error("Bind error: " + std::string(e.what()));
-        return;
-    }
-    
-    BaseUtil::Logger::getInstance(m_name)->info("TopicManager serving at " + m_bindAddress);
-
-    while (m_run) {
-        zmq::message_t msg;
-        try {
-            auto res = sock.recv(msg, zmq::recv_flags::none);
-            if (!res) continue;
+    if (!m_socket) return false;
+    zmq::message_t msg;
+    try {
+        if (m_socket->recv(msg, zmq::recv_flags::dontwait)) {
             std::string reqStr(static_cast<const char*>(msg.data()), msg.size());
             std::string respStr = handleRequest(reqStr);
             zmq::message_t resp(respStr.data(), respStr.size());
-            sock.send(resp, zmq::send_flags::none);
-        } catch (const zmq::error_t& e) {
-            if (e.num() == ETERM) break;
+            m_socket->send(resp, zmq::send_flags::none);
+        }
+    } catch (const zmq::error_t& e) {
+        if (e.num() != EAGAIN) {
+             BaseUtil::Logger::getInstance(m_name)->error("ZMQ Recv error: " + std::string(e.what()));
         }
     }
+#endif
+    return true;
 }
+
+#ifdef PUBSUB_WITH_ZMQ
+// void TopicManagerModule::serve() { ... } // Deprecated in N+0 mode
 #endif
 
 std::string TopicManagerModule::handleRequest(const std::string& s) {

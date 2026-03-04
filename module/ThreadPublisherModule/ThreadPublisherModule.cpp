@@ -24,29 +24,38 @@ bool ThreadPublisherModule::start() {
     ps.publishInit("telemetry.time", PublishMode::ZmqInproc, m_name);
     ps.publishInit("device.gps", PublishMode::ZmqInproc, m_name);
     m_run = true;
-    m_th = std::thread([this]() {
-        while (m_run.load()) {
-            std::ostringstream os1;
-            auto t = std::time(nullptr);
-            os1 << std::to_string((long long)t);
-            PubSub::instance().publish("telemetry.time", std::make_shared<StringData>(os1.str()));
-            double lat = 31.2304;
-            double lon = 121.4737;
-            std::ostringstream os2;
-            os2 << "lat=" << lat << ",lon=" << lon;
-            PubSub::instance().publish("device.gps", std::make_shared<StringData>(os2.str()));
-            std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        }
-    });
+    m_lastExecTime = std::chrono::steady_clock::now();
+    // N+0 Mode: Driven by Main Loop
     return true;
 }
 
 void ThreadPublisherModule::stop() {
     m_run = false;
-    if (m_th.joinable()) m_th.join();
+    // N+0 Mode: No thread to join
 }
 
 void ThreadPublisherModule::unload() {}
+
+bool ThreadPublisherModule::execute() {
+    if (!m_run) return false;
+    
+    auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastExecTime).count() >= 300) {
+        m_lastExecTime = now;
+        
+        std::ostringstream os1;
+        auto t = std::time(nullptr);
+        os1 << std::to_string((long long)t);
+        PubSub::instance().publish("telemetry.time", std::make_shared<StringData>(os1.str()));
+        
+        double lat = 31.2304;
+        double lon = 121.4737;
+        std::ostringstream os2;
+        os2 << "lat=" << lat << ",lon=" << lon;
+        PubSub::instance().publish("device.gps", std::make_shared<StringData>(os2.str()));
+    }
+    return true;
+}
 
 MODULE_EXPORT IModule* CreateModule() {
     return new ThreadPublisherModule();

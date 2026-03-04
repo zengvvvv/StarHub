@@ -32,6 +32,10 @@ public:
     virtual bool start() = 0;
     virtual void stop() = 0;
     virtual void unload() = 0;
+    
+    // N+0 模式支持：由主循环调用的周期性任务接口
+    // 返回值: true 表示继续运行，false 表示请求退出或出错
+    virtual bool execute() { return true; }
 
     static 
 };
