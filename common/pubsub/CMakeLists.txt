@@ -5,6 +5,7 @@ add_library(pubsub SHARED
 target_include_directories(pubsub PUBLIC 
     ${CMAKE_SOURCE_DIR}/include 
     ${CMAKE_SOURCE_DIR}/include/third
+    ${CMAKE_SOURCE_DIR}/include/third/shine_serial
 )
 target_link_libraries(pubsub PRIVATE baseutil)
 target_compile_options(pubsub PRIVATE -mavx2 -mpclmul -mbmi)
@@ -15,5 +16,5 @@ if(ENABLE_PUBSUB_ZMQ)
   target_include_directories(pubsub PRIVATE
     ${CMAKE_SOURCE_DIR}/include/third/zeromq
   )
-  target_link_libraries(pubsub PUBLIC ${CMAKE_BINARY_DIR}/lib/libzmq.so)
+  target_link_libraries(pubsub PUBLIC libzmq-static)
 endif()

@@ -19,6 +19,8 @@ target_include_directories(app PRIVATE
 # 这里假设 root CMakeLists.txt 已经 add_subdirectory(third)
 
 target_link_libraries(app PRIVATE
+    baseutil
+    modulecore
     libssh2_static
     OpenSSL::SSL
     OpenSSL::Crypto

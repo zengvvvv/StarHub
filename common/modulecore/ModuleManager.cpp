@@ -1,11 +1,13 @@
 #include "modulecore/ModuleManager.h"
-#include <iostream>
+#include "baseutil/Logger.h" // Use LOGS_* macros
 #include <dlfcn.h>
 #include <dirent.h>
 #include <cstring>
 #include <unistd.h>
 
 namespace Module {
+
+using namespace BaseUtil; // For Logger macros
 
 ModuleManager& ModuleManager::instance() {
     static ModuleManager inst;
@@ -54,13 +56,13 @@ bool ModuleManager::loadModule(const std::string& name, const ModuleConfig& conf
     for (const auto& p : paths) {
         handle = dlopen(p.c_str(), RTLD_NOW | RTLD_GLOBAL);
         if (handle) {
-            std::cout << "Loaded " << p << std::endl;
+            LOGS_INFO("ModuleManager: Loaded {}", p);
             break;
         }
     }
 
     if (!handle) {
-        std::cerr << "dlopen failed for " << name << ": " << dlerror() << std::endl;
+        LOGS_ERROR("ModuleManager: dlopen failed for {}: {}", name, dlerror());
         return false;
     }
 
@@ -69,20 +71,20 @@ bool ModuleManager::loadModule(const std::string& name, const ModuleConfig& conf
     typedef IModule* (*CreateFn)();
     CreateFn createFn = (CreateFn)dlsym(handle, "create");
     if (!createFn) {
-        std::cerr << "dlsym failed for create in " << name << ": " << dlerror() << std::endl;
+        LOGS_ERROR("ModuleManager: dlsym failed for create in {}: {}", name, dlerror());
         dlclose(handle);
         return false;
     }
 
     IModule* module = createFn();
     if (!module) {
-        std::cerr << "create returned null for " << name << std::endl;
+        LOGS_ERROR("ModuleManager: create returned null for {}", name);
         dlclose(handle);
         return false;
     }
 
     if (!module->load(config)) {
-        std::cerr << "Module " << name << " failed to load()" << std::endl;
+        LOGS_ERROR("ModuleManager: Module {} failed to load()", name);
         delete module;
         dlclose(handle);
         return false;
@@ -122,7 +124,7 @@ void ModuleManager::unloadModule(const std::string& name) {
 void ModuleManager::startAll() {
     for (auto& pair : m_modules) {
         if (!pair.second->start()) {
-            std::cerr << "Failed to start module: " << pair.first << std::endl;
+            LOGS_ERROR("ModuleManager: Failed to start module: {}", pair.first);
         }
     }
 }

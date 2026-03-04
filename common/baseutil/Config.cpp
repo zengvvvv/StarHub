@@ -1,4 +1,5 @@
 #include "baseutil/Config.h"
+#include "baseutil/Logger.h"
 #include <iostream>
 #include <thread>
 #include <chrono>
@@ -24,7 +25,7 @@ bool Config::init(const std::string& path) {
     m_path = path;
     std::unique_ptr<JsonWrapper> wrapper(new JsonWrapper());
     if (!wrapper->load(path)) {
-        std::cerr << "Failed to load config: " << path << std::endl;
+        LOGS_ERROR("Config: Failed to load config: {}", path);
     }
     
     {
@@ -66,7 +67,7 @@ void Config::reload() {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_jsonWrapper = std::move(wrapper);
         m_lastMtime = currentMtime;
-        std::cout << "Config reloaded: " << m_path << std::endl;
+        LOGS_INFO("Config reloaded: {}", m_path);
     }
 }
 

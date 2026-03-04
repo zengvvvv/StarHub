@@ -64,6 +64,10 @@ int main(int argc, char* argv[]) {
         
         // Periodic check for config updates
         Utils::Config::instance().checkReload();
+
+        // 3. [新增] 驱动线程监控
+        // 内部会自动节流 (默认60s)，不会阻塞主循环
+        Utils::Thread::checkAllThreads(); 
         
         // Execute periodic tasks for modules (e.g. Watchdog checks)
         mm.executeAll();

@@ -32,6 +32,8 @@ public:
     virtual bool start() = 0;
     virtual void stop() = 0;
     virtual void unload() = 0;
+
+    static 
 };
 
 } // namespace Module

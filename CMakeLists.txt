@@ -12,6 +12,6 @@ include_directories(${CMAKE_SOURCE_DIR}/include)
 include_directories(${CMAKE_SOURCE_DIR}/include/third)
 
 add_subdirectory(third)
-# add_subdirectory(common)
+add_subdirectory(common)
 # add_subdirectory(module)
 add_subdirectory(app)
