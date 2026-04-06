@@ -7,7 +7,6 @@
 #include <vector>
 #include <algorithm>
 #include <map>
-#include <condition_variable>
 
 #if defined(__linux__) || defined(__APPLE__)
 #include <pthread.h>
@@ -15,11 +14,10 @@
 
 namespace Utils {
 
-using namespace BaseUtil; // For Logger macros
+using namespace BaseUtil; // 用于 Logger 宏
 
 // ============================================================================
-// Internal Global Monitor (Singleton)
-// Solves the "N+0" thread issue by running check logic in main thread.
+// 内部全局监控器（单例）
 // ============================================================================
 class GlobalThreadMonitor {
 public:
@@ -31,7 +29,6 @@ public:
     void add(Thread* t) {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_threads.push_back(t);
-        // Initialize last count
         m_lastCounts[t] = t->getLoopCount();
     }
 
@@ -46,33 +43,25 @@ public:
 
     void check() {
         auto now = std::chrono::steady_clock::now();
-        // Check if 60 seconds have passed since last check
         if (now - m_lastCheckTime < std::chrono::seconds(60)) {
             return;
         }
-        
-        // Update last check time
         m_lastCheckTime = now;
 
         std::lock_guard<std::mutex> lock(m_mutex);
         for (auto* t : m_threads) {
-            // We use isRunning() here but be careful not to increment count via isRunning() call
-            // But Thread::isRunning() increments count. 
-            // Calling it once per 60s is negligible.
             if (!t->isRunning()) continue;
 
             uint64_t currentCount = t->getLoopCount();
             uint64_t lastCount = m_lastCounts[t];
             uint64_t diff = currentCount - lastCount;
             
-            // Update for next time
             m_lastCounts[t] = currentCount;
 
-            if (diff <= 1) { // Threshold 1 because monitor itself adds 1 via isRunning() check!
+            if (diff <= 1) { 
                 LOGS_WARN("Thread {} ALARM: Loop count stalled (Diff: {}, Total: {}). Possible deadlock/block or idle.", 
                     t->getName(), diff, currentCount);
             } else {
-                // Calculate rough rate (loops per second)
                 double rate = diff / 60.0;
                 LOGS_INFO("Thread {} status: OK. Total Loops: {}, Rate: {:.2f} loops/sec", 
                     t->getName(), currentCount, rate);
@@ -82,7 +71,6 @@ public:
 
 private:
     GlobalThreadMonitor() : m_lastCheckTime(std::chrono::steady_clock::now()) {}
-    
     ~GlobalThreadMonitor() = default;
 
     std::mutex m_mutex;
@@ -92,11 +80,11 @@ private:
 };
 
 // ============================================================================
-// Thread Implementation
+// 线程实现
 // ============================================================================
 
-Thread::Thread(const std::string& name)
-    : m_name(name), m_running(false), m_totalCount(0) {
+Thread::Thread(const std::string& name, Task task)
+    : m_name(name), m_running(false), m_totalCount(0), m_task(std::move(task)) {
 }
 
 Thread::~Thread() {
@@ -109,11 +97,7 @@ bool Thread::start() {
     }
 
     m_totalCount.store(0, std::memory_order_relaxed);
-
-    // Register to Global Monitor
     GlobalThreadMonitor::instance().add(this);
-
-    // Start worker thread
     m_thread = std::make_unique<std::thread>(&Thread::threadEntry, this);
 
     LOGS_INFO("Thread {} started", m_name);
@@ -125,7 +109,12 @@ void Thread::stop() {
         return;
     }
 
-    // Unregister from Global Monitor
+    // 唤醒可能正在 sleep() 中等待的线程
+    {
+        std::lock_guard<std::mutex> lock(m_wakeMutex);
+        m_wakeCv.notify_all();
+    }
+
     GlobalThreadMonitor::instance().remove(this);
 
     if (m_thread && m_thread->joinable()) {
@@ -142,8 +131,6 @@ void Thread::join() {
 }
 
 bool Thread::isRunning() {
-    // Side effect: increment loop count
-    // This assumes isRunning() is called once per loop iteration
     if (m_running.load(std::memory_order_relaxed)) {
         m_totalCount.fetch_add(1, std::memory_order_relaxed);
         return true;
@@ -165,6 +152,39 @@ std::string Thread::getId() const {
 
 uint64_t Thread::getLoopCount() const {
     return m_totalCount.load(std::memory_order_relaxed);
+}
+
+void Thread::Sleep(uint64_t ms) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
+void Thread::Usleep(uint64_t us) {
+    std::this_thread::sleep_for(std::chrono::microseconds(us));
+}
+
+bool Thread::sleep(uint64_t ms) {
+    if (!m_running.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    
+    std::unique_lock<std::mutex> lock(m_wakeMutex);
+    // wait_for 返回值：若超时返回 false，若谓词为真返回 true
+    // 我们的谓词是 !m_running。
+    // 如果超时（即正常休眠结束），谓词仍为 false（m_running 为 true），wait_for 返回 false。
+    // 如果被 notify 且 m_running 变 false，wait_for 返回 true。
+    bool stopped = m_wakeCv.wait_for(lock, std::chrono::milliseconds(ms), [this] { 
+        return !m_running.load(std::memory_order_relaxed); 
+    });
+    
+    // 如果 stopped 为 true，说明被中断了，返回 false
+    // 如果 stopped 为 false，说明超时了，返回 true
+    return !stopped;
+}
+
+void Thread::run() {
+    if (m_task) {
+        m_task();
+    }
 }
 
 void Thread::threadEntry() {

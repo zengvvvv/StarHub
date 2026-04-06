@@ -18,6 +18,7 @@ public:
     void stopModule(const std::string& name);
     void unloadModule(const std::string& name);
     void startAll(); // Start all loaded modules
+    void executeAll(); // Execute all loaded modules
     void stopAll(); // Stop all loaded modules
 
     std::shared_ptr<IModule> getModule(const std::string& name);
@@ -25,6 +26,8 @@ public:
     void setModuleDir(const std::string& dir);
 
 private:
+    using DestroyFn = void (*)(IModule*);
+
     ModuleManager();
     ~ModuleManager();
     ModuleManager(const ModuleManager&) = delete;
@@ -32,6 +35,7 @@ private:
 
     std::map<std::string, std::shared_ptr<IModule>> m_modules;
     std::map<std::string, void*> m_handles; // dlopen handles
+    std::map<std::string, DestroyFn> m_destroyFns;
     std::vector<std::string> m_available;
     std::string m_moduleDir;
 };

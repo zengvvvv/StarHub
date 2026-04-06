@@ -36,9 +36,17 @@ public:
     // N+0 模式支持：由主循环调用的周期性任务接口
     // 返回值: true 表示继续运行，false 表示请求退出或出错
     virtual bool execute() { return true; }
-
-    static 
 };
+
+#if defined(_WIN32)
+#define MODULE_EXPORT extern "C" __declspec(dllexport)
+#else
+#define MODULE_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
+
+// Canonical module ABI symbols (keep old ones as loader fallback).
+static constexpr const char* kCreateModuleSymbol = "create_module";
+static constexpr const char* kDestroyModuleSymbol = "destroy_module";
 
 } // namespace Module
 

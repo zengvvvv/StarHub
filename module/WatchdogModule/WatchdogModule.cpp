@@ -57,7 +57,7 @@ void WatchdogModule::ensureConfigLoaded() {
     
     // 1. Read HardwareID
     m_hwID = "DEFAULT";
-    std::string sysInfoPath = exeDir + "/../../etc/system.info";
+    std::string sysInfoPath = exeDir + "/../../conf/system.info";
     std::ifstream sysInfo(sysInfoPath);
     if (sysInfo.is_open()) {
         std::string line;
@@ -160,4 +160,12 @@ void WatchdogModule::checkProcesses() {
             }
         }
     }
+}
+
+MODULE_EXPORT Module::IModule* create_module() {
+    return new WatchdogModule();
+}
+
+MODULE_EXPORT void destroy_module(Module::IModule* module) {
+    delete module;
 }

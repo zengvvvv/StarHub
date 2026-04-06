@@ -34,6 +34,10 @@ void SubscriberModule::stop() {
 
 void SubscriberModule::unload() {}
 
-MODULE_EXPORT IModule* CreateModule() {
+MODULE_EXPORT IModule* create_module() {
     return new SubscriberModule();
+}
+
+MODULE_EXPORT void destroy_module(IModule* module) {
+    delete module;
 }

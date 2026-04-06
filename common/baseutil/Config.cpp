@@ -26,6 +26,7 @@ bool Config::init(const std::string& path) {
     std::unique_ptr<JsonWrapper> wrapper(new JsonWrapper());
     if (!wrapper->load(path)) {
         LOGS_ERROR("Config: Failed to load config: {}", path);
+        return false;
     }
     
     {

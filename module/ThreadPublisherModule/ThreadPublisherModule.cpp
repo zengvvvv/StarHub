@@ -57,6 +57,10 @@ bool ThreadPublisherModule::execute() {
     return true;
 }
 
-MODULE_EXPORT IModule* CreateModule() {
+MODULE_EXPORT IModule* create_module() {
     return new ThreadPublisherModule();
+}
+
+MODULE_EXPORT void destroy_module(IModule* module) {
+    delete module;
 }

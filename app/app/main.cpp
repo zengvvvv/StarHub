@@ -4,6 +4,7 @@
 #include <thread>
 #include <chrono>
 #include "baseutil/Config.h"
+#include "baseutil/Thread.h"
 #include "modulecore/ModuleManager.h"
 
 // Helper to parse args

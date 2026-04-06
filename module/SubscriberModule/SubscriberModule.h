@@ -18,3 +18,6 @@ private:
 };
 
 }
+
+MODULE_EXPORT Module::IModule* create_module();
+MODULE_EXPORT void destroy_module(Module::IModule* module);

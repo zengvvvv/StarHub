@@ -4,6 +4,8 @@
 #include <dirent.h>
 #include <cstring>
 #include <unistd.h>
+#include <array>
+#include <exception>
 
 namespace Module {
 
@@ -66,12 +68,19 @@ bool ModuleManager::loadModule(const std::string& name, const ModuleConfig& conf
         return false;
     }
 
-    // Load create symbol
-    // Expected symbol: extern "C" IModule* create()
-    typedef IModule* (*CreateFn)();
-    CreateFn createFn = (CreateFn)dlsym(handle, "create");
+    // Resolve canonical symbol first, keep old symbol names as fallback.
+    using CreateFn = IModule* (*)();
+    CreateFn createFn = nullptr;
+    const std::array<const char*, 3> createSymbols = {kCreateModuleSymbol, "create", "CreateModule"};
+    for (const auto* symbol : createSymbols) {
+        createFn = reinterpret_cast<CreateFn>(dlsym(handle, symbol));
+        if (createFn) {
+            LOGS_INFO("ModuleManager: Using symbol '{}' for {}", symbol, name);
+            break;
+        }
+    }
     if (!createFn) {
-        LOGS_ERROR("ModuleManager: dlsym failed for create in {}: {}", name, dlerror());
+        LOGS_ERROR("ModuleManager: dlsym failed for create symbol in {}: {}", name, dlerror());
         dlclose(handle);
         return false;
     }
@@ -90,12 +99,17 @@ bool ModuleManager::loadModule(const std::string& name, const ModuleConfig& conf
         return false;
     }
 
+    // Resolve optional destroy symbol (fallback to delete if absent).
+    using DestroyFn = void (*)(IModule*);
+    DestroyFn destroyFn = reinterpret_cast<DestroyFn>(dlsym(handle, kDestroyModuleSymbol));
+
     module->init();
 
     m_handles[name] = handle;
-    m_modules[name] = std::shared_ptr<IModule>(module); // Note: custom deleter needed if we want to call unload/delete manually, but shared_ptr default delete is fine for now as we manage handles separately.
-    // Ideally we should wrap handle in shared_ptr deleter.
-    
+    m_destroyFns[name] = destroyFn;
+    // Ownership is managed explicitly in unloadModule() via destroy symbol or delete.
+    m_modules[name] = std::shared_ptr<IModule>(module, [](IModule*) {});
+
     return true;
 }
 
@@ -111,13 +125,26 @@ void ModuleManager::stopModule(const std::string& name) {
 }
 
 void ModuleManager::unloadModule(const std::string& name) {
-    if (m_modules.find(name) != m_modules.end()) {
-        m_modules[name]->unload();
-        m_modules.erase(name);
-        if (m_handles.find(name) != m_handles.end()) {
-            dlclose(m_handles[name]);
-            m_handles.erase(name);
-        }
+    auto moduleIt = m_modules.find(name);
+    if (moduleIt == m_modules.end()) return;
+
+    IModule* raw = moduleIt->second.get();
+    moduleIt->second->unload();
+    moduleIt->second.reset();
+    m_modules.erase(moduleIt);
+
+    auto destroyIt = m_destroyFns.find(name);
+    if (destroyIt != m_destroyFns.end() && destroyIt->second && raw) {
+        destroyIt->second(raw);
+    } else if (raw) {
+        delete raw;
+    }
+    m_destroyFns.erase(name);
+
+    auto handleIt = m_handles.find(name);
+    if (handleIt != m_handles.end()) {
+        dlclose(handleIt->second);
+        m_handles.erase(handleIt);
     }
 }
 
@@ -125,6 +152,20 @@ void ModuleManager::startAll() {
     for (auto& pair : m_modules) {
         if (!pair.second->start()) {
             LOGS_ERROR("ModuleManager: Failed to start module: {}", pair.first);
+        }
+    }
+}
+
+void ModuleManager::executeAll() {
+    for (auto& pair : m_modules) {
+        try {
+            if (!pair.second->execute()) {
+                LOGS_WARN("ModuleManager: Module {} execute() returned false", pair.first);
+            }
+        } catch (const std::exception& e) {
+            LOGS_ERROR("ModuleManager: Module {} execute() threw exception: {}", pair.first, e.what());
+        } catch (...) {
+            LOGS_ERROR("ModuleManager: Module {} execute() threw unknown exception", pair.first);
         }
     }
 }

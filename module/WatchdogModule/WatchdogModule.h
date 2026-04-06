@@ -36,8 +36,5 @@ private:
     std::string m_hwID;
 };
 
-extern "C" {
-    Module::IModule* create() {
-        return new WatchdogModule();
-    }
-}
+MODULE_EXPORT Module::IModule* create_module();
+MODULE_EXPORT void destroy_module(Module::IModule* module);

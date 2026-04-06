@@ -7,11 +7,17 @@ include_directories(
     ${CMAKE_SOURCE_DIR}/common
 )
 
-add_executable(App main.cpp)
+add_executable(app main.cpp)
 
-target_link_libraries(App
+target_link_libraries(app
     baseutil
     modulecore
+    libssh2_static
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    libzmq-static
     pthread
     dl
 )
+
+install(TARGETS app DESTINATION bin)
